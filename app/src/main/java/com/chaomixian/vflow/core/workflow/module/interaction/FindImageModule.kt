@@ -4,11 +4,8 @@ package com.chaomixian.vflow.core.workflow.module.interaction
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Rect
 import android.net.Uri
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
+import android.util.Base64
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.execution.ExecutionContext
 import com.chaomixian.vflow.core.logging.DebugLogger
@@ -16,20 +13,18 @@ import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.module.*
 import com.chaomixian.vflow.core.opencv.OpenCVImageMatcher
 import com.chaomixian.vflow.core.types.VTypeRegistry
+import com.chaomixian.vflow.core.types.basic.VNull
 import com.chaomixian.vflow.core.types.basic.VNumber
 import com.chaomixian.vflow.core.types.complex.VCoordinate
-import com.chaomixian.vflow.core.types.complex.VImage
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.services.ShellManager
 import com.chaomixian.vflow.ui.workflow_editor.PillUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.*
-import android.util.Base64
-import com.chaomixian.vflow.core.types.basic.VNull
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -37,7 +32,20 @@ import kotlin.math.min
  * "查找图片" 模块。
  * 在当前屏幕上查找与模板图片相似的区域，返回匹配位置的中心坐标。
  */
-class FindImageModule : BaseModule() {
+class FindImageModule internal constructor(private val backend: ImageBackend) : BaseModule() {
+    constructor() : this(AndroidImageBackend)
+
+    internal interface MatchBitmap : AutoCloseable {
+        val width: Int
+        val height: Int
+    }
+
+    internal interface ImageBackend {
+        fun loadBitmap(context: Context, dataString: String): MatchBitmap?
+        suspend fun captureScreen(context: Context, file: File): Boolean
+        fun findAll(source: MatchBitmap, template: MatchBitmap, maxDiffPercent: Double): List<MatchResult>
+    }
+
     companion object {
         private const val THRESHOLD_90 = "threshold_90"
         private const val THRESHOLD_80 = "threshold_80"
@@ -190,42 +198,38 @@ class FindImageModule : BaseModule() {
 
         onProgress(ProgressUpdate("正在加载模板图片..."))
 
-        val templateBitmap = loadBitmap(appContext, templateUri)
+        val templateBitmap = backend.loadBitmap(appContext, templateUri)
             ?: return ExecutionResult.Failure("加载失败", "无法加载模板图片。")
 
-        // 检查是否有外部输入的截图
-        val externalScreenshotVar = context.getVariableAsImage("screenshot_uri")
-        val screenBitmap = if (externalScreenshotVar != null) {
-            onProgress(ProgressUpdate("正在使用外部截图..."))
-            loadBitmap(appContext, externalScreenshotVar.uriString)
-                ?: return ExecutionResult.Failure("加载失败", "无法加载外部截图。")
-        } else {
-            onProgress(ProgressUpdate("正在截取屏幕..."))
-            val screenshotUri = captureScreen(appContext, context.workDir)
-            if (screenshotUri == null) {
-                templateBitmap.recycle()
-                return ExecutionResult.Failure("截图失败", "无法截取屏幕，请检查 Shizuku 或 Root 权限。")
+        val matches = templateBitmap.use { template ->
+            val externalScreenshotVar = context.getVariableAsImage("screenshot_uri")
+            val screenBitmap = if (externalScreenshotVar != null) {
+                onProgress(ProgressUpdate("正在使用外部截图..."))
+                backend.loadBitmap(appContext, externalScreenshotVar.uriString)
+                    ?: return ExecutionResult.Failure("加载失败", "无法加载外部截图。")
+            } else {
+                onProgress(ProgressUpdate("正在截取屏幕..."))
+                val screenshotFile = File(context.workDir, "find_image_screen_${UUID.randomUUID()}.png")
+                try {
+                    if (!backend.captureScreen(appContext, screenshotFile)) {
+                        return ExecutionResult.Failure("截图失败", "无法截取屏幕，请检查 Shizuku 或 Root 权限。")
+                    }
+                    backend.loadBitmap(appContext, screenshotFile.toURI().toString())
+                        ?: return ExecutionResult.Failure("加载失败", "无法加载截图。")
+                } finally {
+                    try {
+                        screenshotFile.delete()
+                    } catch (_: SecurityException) { }
+                }
             }
-            val bitmap = loadBitmap(appContext, screenshotUri.toString())
-            if (bitmap == null) {
-                templateBitmap.recycle()
-                return ExecutionResult.Failure("加载失败", "无法加载截图。")
+
+            screenBitmap.use { screen ->
+                onProgress(ProgressUpdate("正在进行图片匹配 (模板: ${template.width}x${template.height})..."))
+                withContext(Dispatchers.Default) {
+                    backend.findAll(screen, template, maxDiffPercent)
+                }
             }
-            // 清理临时截图文件
-            try {
-                File(screenshotUri.path ?: "").delete()
-            } catch (e: Exception) { }
-            bitmap
         }
-
-        onProgress(ProgressUpdate("正在进行图片匹配 (模板: ${templateBitmap.width}x${templateBitmap.height})..."))
-
-        val matches = withContext(Dispatchers.Default) {
-            OpenCVImageMatcher.findAll(screenBitmap, templateBitmap, maxDiffPercent)
-        }
-
-        templateBitmap.recycle()
-        screenBitmap.recycle()
 
         val outputs = mutableMapOf<String, Any?>()
         outputs["count"] = VNumber(matches.size.toDouble())
@@ -266,8 +270,29 @@ class FindImageModule : BaseModule() {
 
         return ExecutionResult.Success(outputs)
     }
+}
 
-    private fun loadBitmap(context: Context, dataString: String): Bitmap? {
+private object AndroidImageBackend : FindImageModule.ImageBackend {
+    private class MatchBitmap(val bitmap: Bitmap) : FindImageModule.MatchBitmap {
+        override val width: Int get() = bitmap.width
+        override val height: Int get() = bitmap.height
+        override fun close() = bitmap.recycle()
+    }
+
+    override fun findAll(
+        source: FindImageModule.MatchBitmap,
+        template: FindImageModule.MatchBitmap,
+        maxDiffPercent: Double
+    ): List<MatchResult> = OpenCVImageMatcher.findAll(
+        (source as MatchBitmap).bitmap,
+        (template as MatchBitmap).bitmap,
+        maxDiffPercent
+    )
+
+    override fun loadBitmap(context: Context, dataString: String): FindImageModule.MatchBitmap? =
+        decodeBitmap(context, dataString)?.let(::MatchBitmap)
+
+    private fun decodeBitmap(context: Context, dataString: String): Bitmap? {
         return try {
             // 判断是 Base64 还是旧格式的 URI
             if (dataString.startsWith("data:image") || dataString.length > 1000) {
@@ -284,30 +309,33 @@ class FindImageModule : BaseModule() {
                 val uri = Uri.parse(dataString)
                 when {
                     uri.scheme == "file" -> BitmapFactory.decodeFile(uri.path)
-                    uri.scheme == "content" -> {
-                        context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                            BitmapFactory.decodeStream(inputStream)
-                        }
-                    }
+                    uri.scheme == "content" -> decodeStream(context, uri)
                     dataString.startsWith("/") -> BitmapFactory.decodeFile(dataString)
-                    else -> {
-                        context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                            BitmapFactory.decodeStream(inputStream)
-                        }
-                    }
+                    else -> decodeStream(context, uri)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             DebugLogger.e("FindImageModule", "加载图片失败: $dataString", e)
             null
         }
     }
 
-    private suspend fun captureScreen(context: Context, workDir: File): Uri? {
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.getDefault()).format(Date())
-        val fileName = "find_image_screen_$timestamp.png"
-        val cacheFile = File(workDir, fileName)
-        val path = cacheFile.absolutePath
+    private fun decodeStream(context: Context, uri: Uri): Bitmap? {
+        var bitmap: Bitmap? = null
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input).also { bitmap = it }
+            }
+        } catch (e: Throwable) {
+            bitmap?.recycle()
+            throw e
+        }
+    }
+
+    override suspend fun captureScreen(context: Context, file: File): Boolean {
+        val path = file.absolutePath
 
         val command = "screencap -p \"$path\""
         DebugLogger.i("FindImageModule", "执行截图命令: $command")
@@ -317,16 +345,18 @@ class FindImageModule : BaseModule() {
                 val result = ShellManager.execShellCommand(context, command, ShellManager.ShellMode.AUTO)
                 DebugLogger.i("FindImageModule", "截图命令执行结果: $result")
 
-                if (cacheFile.exists() && cacheFile.length() > 0) {
-                    DebugLogger.i("FindImageModule", "截图成功: ${cacheFile.length()} 字节")
-                    Uri.fromFile(cacheFile)
+                if (file.exists() && file.length() > 0) {
+                    DebugLogger.i("FindImageModule", "截图成功: ${file.length()} 字节")
+                    true
                 } else {
-                    DebugLogger.w("FindImageModule", "截图文件不存在或为空: exists=${cacheFile.exists()}, length=${cacheFile.length()}")
-                    null
+                    DebugLogger.w("FindImageModule", "截图文件不存在或为空: exists=${file.exists()}, length=${file.length()}")
+                    false
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 DebugLogger.e("FindImageModule", "截图异常", e)
-                null
+                false
             }
         }
     }

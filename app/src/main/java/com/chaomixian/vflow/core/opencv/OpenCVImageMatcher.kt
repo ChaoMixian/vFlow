@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.workflow.module.interaction.ImageMatcher
 import com.chaomixian.vflow.core.workflow.module.interaction.MatchResult
+import kotlinx.coroutines.CancellationException
 import org.opencv.android.Utils
 import org.opencv.core.*
 import org.opencv.imgproc.Imgproc
@@ -42,52 +43,71 @@ object OpenCVImageMatcher {
         }
 
         try {
-            val sourceMat = Mat()
-            val templateMat = Mat()
+            val matches = MatScope().use { mats ->
+                val sourceMat = mats.own(Mat())
+                val templateMat = mats.own(Mat())
 
-            Utils.bitmapToMat(source, sourceMat)
-            Utils.bitmapToMat(template, templateMat)
+                Utils.bitmapToMat(source, sourceMat)
+                Utils.bitmapToMat(template, templateMat)
 
-            // 转灰度提升匹配效果
-            val sourceGray = Mat()
-            val templateGray = Mat()
-            Imgproc.cvtColor(sourceMat, sourceGray, Imgproc.COLOR_RGB2GRAY)
-            Imgproc.cvtColor(templateMat, templateGray, Imgproc.COLOR_RGB2GRAY)
+                // 转灰度提升匹配效果
+                val sourceGray = mats.own(Mat())
+                val templateGray = mats.own(Mat())
+                Imgproc.cvtColor(sourceMat, sourceGray, Imgproc.COLOR_RGB2GRAY)
+                Imgproc.cvtColor(templateMat, templateGray, Imgproc.COLOR_RGB2GRAY)
 
-            val resultCols = sourceGray.cols() - templateGray.cols() + 1
-            val resultRows = sourceGray.rows() - templateGray.rows() + 1
-            val result = Mat(resultRows, resultCols, CvType.CV_32FC1)
+                val resultCols = sourceGray.cols() - templateGray.cols() + 1
+                val resultRows = sourceGray.rows() - templateGray.rows() + 1
+                val result = mats.own(Mat(resultRows, resultCols, CvType.CV_32FC1))
 
-            // 使用归一化相关系数 (对光照变化鲁棒)
-            Imgproc.matchTemplate(sourceGray, templateGray, result, Imgproc.TM_CCOEFF_NORMED)
+                // 使用归一化相关系数 (对光照变化鲁棒)
+                Imgproc.matchTemplate(sourceGray, templateGray, result, Imgproc.TM_CCOEFF_NORMED)
 
-            val thresholdPercent = (maxDiffPercent * 100.0).coerceIn(0.0, 100.0)
-            val confidenceThreshold = ((100.0 - thresholdPercent) / 100.0).coerceIn(0.0, 1.0)
+                val thresholdPercent = (maxDiffPercent * 100.0).coerceIn(0.0, 100.0)
+                val confidenceThreshold = ((100.0 - thresholdPercent) / 100.0).coerceIn(0.0, 1.0)
 
-            val matches = findAllMatches(
-                result = result,
-                sourceColor = sourceMat,
-                templateColor = templateMat,
-                confidenceThreshold = confidenceThreshold,
-                colorDiffThreshold = thresholdPercent,
-                templateWidth = templateGray.width(),
-                templateHeight = templateGray.height()
-            )
-
-            // 释放资源
-            sourceMat.release()
-            templateMat.release()
-            sourceGray.release()
-            templateGray.release()
-            result.release()
+                findAllMatches(
+                    result = result,
+                    sourceColor = sourceMat,
+                    templateColor = templateMat,
+                    confidenceThreshold = confidenceThreshold,
+                    colorDiffThreshold = thresholdPercent,
+                    templateWidth = templateGray.width(),
+                    templateHeight = templateGray.height()
+                )
+            }
 
             DebugLogger.d(TAG, "Found ${matches.size} matches with OpenCV")
             return matches
 
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             DebugLogger.e(TAG, "OpenCV matching failed, falling back to legacy matcher", e)
             @Suppress("DEPRECATION")
             return ImageMatcher.findAll(source, template, maxDiffPercent)
+        }
+    }
+
+    private class MatScope : AutoCloseable {
+        private val mats = ArrayList<Mat>(5)
+
+        fun own(mat: Mat): Mat {
+            mats.add(mat)
+            return mat
+        }
+
+        override fun close() {
+            var failure: Exception? = null
+            for (index in mats.indices.reversed()) {
+                try {
+                    mats[index].release()
+                } catch (e: Exception) {
+                    val first = failure
+                    if (first == null) failure = e else first.addSuppressed(e)
+                }
+            }
+            failure?.let { throw it }
         }
     }
 
@@ -107,39 +127,41 @@ object OpenCVImageMatcher {
 
         val matches = mutableListOf<MatchResult>()
         val resultCopy = Mat()
-        result.copyTo(resultCopy)
-        val templateMean = Core.mean(templateColor)
+        try {
+            result.copyTo(resultCopy)
+            val templateMean = Core.mean(templateColor)
 
-        while (true) {
-            val minMaxLoc = Core.minMaxLoc(resultCopy)
+            while (true) {
+                val minMaxLoc = Core.minMaxLoc(resultCopy)
 
-            if (minMaxLoc.maxVal <= confidenceThreshold) break
+                if (minMaxLoc.maxVal <= confidenceThreshold) break
 
-            val loc = minMaxLoc.maxLoc
-            val x = loc.x.toInt()
-            val y = loc.y.toInt()
-            val diffRatio = 1.0 - minMaxLoc.maxVal
-            val colorDiff = getColorDiff(sourceColor, x, y, templateWidth, templateHeight, templateMean)
+                val loc = minMaxLoc.maxLoc
+                val x = loc.x.toInt()
+                val y = loc.y.toInt()
+                val diffRatio = 1.0 - minMaxLoc.maxVal
+                val colorDiff = getColorDiff(sourceColor, x, y, templateWidth, templateHeight, templateMean)
 
-            if (colorDiff < colorDiffThreshold) {
-                matches.add(
-                    MatchResult(
-                        x = x,
-                        y = y,
-                        width = templateWidth,
-                        height = templateHeight,
-                        diffRatio = diffRatio.coerceIn(0.0, 1.0)
+                if (colorDiff < colorDiffThreshold) {
+                    matches.add(
+                        MatchResult(
+                            x = x,
+                            y = y,
+                            width = templateWidth,
+                            height = templateHeight,
+                            diffRatio = diffRatio.coerceIn(0.0, 1.0)
+                        )
                     )
-                )
+                }
+
+                // 无论颜色复核是否通过，都屏蔽当前最佳候选，继续找下一个
+                suppressMatch(resultCopy, x, y, templateWidth, templateHeight)
+
+                if (Core.countNonZero(resultCopy) == 0) break
             }
-
-            // 无论颜色复核是否通过，都屏蔽当前最佳候选，继续找下一个
-            suppressMatch(resultCopy, x, y, templateWidth, templateHeight)
-
-            if (Core.countNonZero(resultCopy) == 0) break
+        } finally {
+            resultCopy.release()
         }
-
-        resultCopy.release()
 
         return matches.sortedBy { it.diffRatio }
     }
@@ -199,7 +221,8 @@ object OpenCVImageMatcher {
                 Scalar(255.0),
                 -1
             )
-            result.setTo(Scalar(0.0), mask)
+            // Java 的 setTo 返回共享结果数据的新 Mat。
+            result.setTo(Scalar(0.0), mask).release()
         } finally {
             mask.release()
         }
