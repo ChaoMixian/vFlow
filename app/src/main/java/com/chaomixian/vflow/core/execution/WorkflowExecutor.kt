@@ -79,13 +79,22 @@ object WorkflowExecutor {
     // 在协程间传递当前执行打开的日志，包括无法打开日志的情况。
     private val currentExecutionLog = ThreadLocal<ExecutionLogFiles.OpenLog?>()
 
+    private val logDateFormat by lazy {
+        val locale = Locale.getDefault()
+        val zone = TimeZone.getDefault()
+        ThreadLocal.withInitial {
+            SimpleDateFormat("HH:mm:ss.SSS", locale).apply { timeZone = zone }
+        }
+    }
+
+    internal fun formatLogTimestamp(timestamp: Long): String =
+        checkNotNull(logDateFormat.get()).format(Date(timestamp))
+
     /**
      * 本地 DebugLogger 代理对象。
      * 它拦截所有的日志调用，转发给全局 Logger，同时记录到当前执行的日志文件。
      */
     private object DebugLogger {
-        private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
-
         fun d(tag: String, message: String, throwable: Throwable? = null) {
             GlobalDebugLogger.d(tag, message, throwable)
             appendToLog("D", tag, message, throwable)
@@ -109,7 +118,7 @@ object WorkflowExecutor {
         private fun appendToLog(level: String, tag: String, message: String, throwable: Throwable?) {
             val liveLog = currentExecutionLog.get() ?: return
 
-            val time = dateFormat.format(Date())
+            val time = formatLogTimestamp(System.currentTimeMillis())
             liveLog.appendLine("[$time] $level/$tag: $message")
             if (throwable != null) {
                 liveLog.appendLine(throwable.stackTraceToString())
