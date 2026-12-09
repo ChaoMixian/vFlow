@@ -58,9 +58,9 @@ enum class LogMessageKey {
  * 日志管理器，负责持久化存储和检索工作流执行日志。
  * 同时作为全局 ApplicationContext 的持有者供模块使用。
  *
- * 详细日志（detailedLog）以独立文件形式存放于 [StorageManager.logsDir]，
+ * 详细日志（detailedLog）以独立文件形式存放于外部或应用内部的日志目录，
  * 由 WorkflowExecutor 在执行期间流式写入；SharedPreferences 中只保存
- * 文件名等轻量元数据，确保任何内存分配都与日志总量无关。
+ * 文件引用等轻量元数据，确保任何内存分配都与日志总量无关。
  */
 object LogManager {
     private const val PREFS_NAME = MainActivity.LOG_PREFS_NAME
@@ -68,8 +68,6 @@ object LogManager {
     private const val MAX_LOGS = 50 // 最多保存50条日志
     // 查看详情时从文件尾部最多读取的字节数，防止超大日志一次性载入内存
     private const val MAX_READ_TAIL_BYTES = 256 * 1024
-    // 本模块管理的日志文件名前缀，清理时只删除以此开头的文件
-    internal const val LOG_FILE_PREFIX = "exec_"
 
     // 公开 applicationContext 供其他模块（如动态权限检查）使用
     lateinit var applicationContext: Context
@@ -128,10 +126,13 @@ object LogManager {
     }
 
     /**
-     * 为一次执行生成新的日志文件名（文件位于 [StorageManager.logsDir]）。
+     * 为一次执行生成新的日志文件名。
      */
     fun newLogFileName(workflowId: String, timestamp: Long): String =
-        "${LOG_FILE_PREFIX}${Integer.toUnsignedString(workflowId.hashCode())}_$timestamp.log"
+        "${ExecutionLogFiles.LOG_FILE_PREFIX}${Integer.toUnsignedString(workflowId.hashCode())}_$timestamp.log"
+
+    internal fun executionLogFiles(context: Context): ExecutionLogFiles =
+        ExecutionLogFiles(StorageManager.logsDir) { context.filesDir?.let { File(it, "logs") } }
 
     /**
      * 读取一条日志的详细内容（按需从文件尾部加载，内存占用有上界）。
@@ -139,16 +140,17 @@ object LogManager {
      */
     fun getDetailedLog(entry: LogEntry): String? {
         return readLogTail(entry.logFile).takeIf { it.isNotEmpty() }
+            ?: entry.detailedLog?.takeLast(MAX_READ_TAIL_BYTES)?.takeIf { it.isNotEmpty() }
     }
 
     /**
-     * 读取执行日志文件的尾部内容；fileName 为空或文件缺失时返回空串。
+     * 读取执行日志文件的尾部内容；文件引用为空或文件缺失时返回空串。
      */
-    fun readLogTail(fileName: String?): String {
-        if (fileName == null) return ""
+    fun readLogTail(reference: String?): String {
+        if (reference == null) return ""
         return try {
-            val file = File(StorageManager.logsDir, fileName)
-            if (!file.exists()) "" else readTail(file)
+            val file = executionLogFiles(applicationContext).resolve(reference) ?: return ""
+            readTail(file)
         } catch (e: Exception) {
             ""
         }
@@ -165,9 +167,8 @@ object LogManager {
     }
 
     private fun deleteLogFile(entry: LogEntry) {
-        val name = entry.logFile ?: return
-        if (!name.startsWith(LOG_FILE_PREFIX)) return // 只清理本模块管理的文件
-        runCatching { File(StorageManager.logsDir, name).delete() }
+        val reference = entry.logFile ?: return
+        runCatching { executionLogFiles(applicationContext).resolve(reference)?.delete() }
     }
 
     /**
@@ -184,8 +185,12 @@ object LogManager {
                     entry
                 } else {
                     val name = newLogFileName(entry.workflowId, entry.timestamp)
-                    File(StorageManager.logsDir, name).writeText(detail)
-                    entry.copy(detailedLog = null, logFile = name)
+                    val log = executionLogFiles(applicationContext).open(name) ?: return@map entry
+                    val saved = log.writer.use { writer ->
+                        writer.print(detail)
+                        !writer.checkError()
+                    }
+                    if (saved) entry.copy(detailedLog = null, logFile = log.reference) else entry
                 }
             }
             saveLogs(migrated)

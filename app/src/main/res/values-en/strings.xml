@@ -844,6 +844,7 @@
     <string name="text_execution_success">Execution Successful</string>
     <string name="text_execution_details">Execution Details</string>
     <string name="text_no_detailed_logs">No detailed logs</string>
+    <string name="execution_log_storage_unavailable">Unable to save detailed logs. Free up storage or allow all files access for vFlow in system settings.</string>
     <string name="text_float_window">Float Window</string>
     <string name="text_activity_not_exported">This Activity is not exported, regular methods may not be able to start it</string>
     <string name="text_recording_status">Recording... 0s | 0 Events</string>
@@ -1181,7 +1182,7 @@
     <string name="permission_name_notification_policy">Do Not Disturb Access</string>
     <string name="permission_desc_notification_policy">Allows the app to turn Android Do Not Disturb mode on, off, or toggle it.</string>
     <string name="permission_name_storage">Storage Access</string>
-    <string name="permission_desc_storage">Allows the app to read and write scripts and resource files in /sdcard/vFlow directory.</string>
+    <string name="permission_desc_storage">Allows vFlow to read and write scripts, resources, and logs in /sdcard/vFlow. Without this permission, execution logs are stored inside the app.</string>
     <string name="permission_name_sms">SMS Permission</string>
     <string name="permission_desc_sms">Used to receive and read SMS messages to trigger workflows. Includes receive and read SMS permissions.</string>
     <string name="permission_name_bluetooth">Bluetooth Permission</string>

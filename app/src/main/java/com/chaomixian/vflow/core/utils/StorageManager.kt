@@ -13,19 +13,15 @@ object StorageManager {
 
     /** 获取根目录: /sdcard/vFlow */
     val rootDir: File
-        get() {
-            val dir = File(Environment.getExternalStorageDirectory(), ROOT_DIR_NAME)
-            if (!dir.exists()) dir.mkdirs()
-            return dir
-        }
+        get() = File(Environment.getExternalStorageDirectory(), ROOT_DIR_NAME)
 
     /** 获取脚本目录: /sdcard/vFlow/scripts */
     val scriptsDir: File
         get() = getSubDir("scripts")
 
-    /** 获取日志目录: /sdcard/vFlow/logs */
+    /** 获取外部日志路径。写入方负责检查目录是否可用。 */
     val logsDir: File
-        get() = getSubDir("logs")
+        get() = File(rootDir, "logs")
 
     /** 获取临时文件目录: /sdcard/vFlow/temp */
     val tempDir: File
@@ -39,10 +35,13 @@ object StorageManager {
     val backupsDir: File
         get() = getSubDir("backups")
 
-    private fun getSubDir(name: String): File {
-        val dir = File(rootDir, name)
-        if (!dir.exists()) dir.mkdirs()
-        return dir
+    // Shell 调用方即使无法在应用进程中创建目录，也需要公共路径。
+    private fun getSubDir(name: String): File = File(rootDir, name).also { getOrCreateDirectory(it) }
+
+    fun getOrCreateDirectory(dir: File): File? = try {
+        dir.takeIf { it.isDirectory || it.mkdirs() || it.isDirectory }
+    } catch (_: SecurityException) {
+        null
     }
 
     /**
