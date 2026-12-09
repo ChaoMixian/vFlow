@@ -27,6 +27,31 @@ class WebViewNavigationTest {
     }
 
     @Test
+    fun `a pending network navigation invalidates the preceding page before commit`() {
+        val old = navigation.start(a)
+        navigation.commit(a)
+        assertTrue(navigation.markReady(old, a))
+        navigation.requestStarted()
+
+        assertFalse(navigation.canConfirm(a))
+        assertFalse(navigation.markReady(old, a))
+        assertFalse(navigation.isCurrent(old, a))
+        val current = navigation.start(b)
+        navigation.commit(b)
+        assertTrue(navigation.markReady(current, b))
+    }
+
+    @Test
+    fun `a document can commit when the network request follows page started`() {
+        val page = navigation.start(a)
+        navigation.requestStarted()
+        assertEquals(page, navigation.finishCandidate(a, a))
+        assertFalse(navigation.markReady(page, a))
+        assertTrue(navigation.commit(a))
+        assertTrue(navigation.markReady(page, a))
+    }
+
+    @Test
     fun `same URL reload requires the current generation to commit`() {
         val old = navigation.start(a)
         navigation.commit(a)

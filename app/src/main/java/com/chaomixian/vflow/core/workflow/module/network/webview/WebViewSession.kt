@@ -39,6 +39,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -72,6 +73,8 @@ class WebViewSession(
     private var webView: WebView? = null
     private val relayScope = CoroutineScope(Dispatchers.Main)
     private val pendingResponse = AtomicReference<HopResponse?>()
+    private val mainFrameRequests = AtomicLong()
+    private var pageRequest = 0L
     private val navigation = WebViewNavigation()
     private var initialRelay: MainFrameRelay? = null
     private var initialResult: MainFrameRelay.Result? = null
@@ -126,7 +129,8 @@ class WebViewSession(
     }
 
     fun canConfirm(): Boolean = !finished.get() && !customJsPending &&
-        pendingResponse.get() == null && navigation.canConfirm(currentUrl(webView?.url))
+        pendingResponse.get() == null && pageRequest == mainFrameRequests.get() &&
+        navigation.canConfirm(currentUrl(webView?.url))
 
     /** 确认界面被销毁（主线程）。
      *  The confirmation screen was destroyed (main thread). */
@@ -270,7 +274,16 @@ class WebViewSession(
             request: WebResourceRequest
         ): WebResourceResponse? {
             if (!request.isForMainFrame) return null
-            val response = pendingResponse.get() ?: return null
+            val response = pendingResponse.get()
+            if (response == null) {
+                // Some providers deliver onPageStarted only when the response commits.
+                // Disable confirmation while the browser is still waiting for headers.
+                val sequence = mainFrameRequests.incrementAndGet()
+                mainHandler.post {
+                    if (!finished.get() && sequence > pageRequest) mainFrameRequestStarted(view)
+                }
+                return null
+            }
             val requestUrl = request.url.toString().toHttpUrlOrNull()
             val expectedUrl = response.requestedUrl.toHttpUrlOrNull()?.newBuilder()?.fragment(null)?.build()
             if (requestUrl?.newBuilder()?.fragment(null)?.build() != expectedUrl ||
@@ -291,9 +304,9 @@ class WebViewSession(
                 )
                 return true
             }
-            if (request.isForMainFrame && collecting) {
-                failCollection()
-                return true
+            if (request.isForMainFrame && requestTargetsNewDocument(view.url, url)) {
+                mainFrameRequestStarted(view)
+                return finished.get()
             }
             return false
         }
@@ -308,6 +321,7 @@ class WebViewSession(
                 if (url != "about:blank") fail(SessionFailure.NETWORK, "unsupported main-frame URL")
                 return
             }
+            pageRequest = mainFrameRequests.get()
             val page = navigation.start(pageUrl)
             if (initialGeneration == null && initialResult?.response?.requestedUrl == pageUrl) {
                 initialGeneration = page.generation
@@ -323,8 +337,9 @@ class WebViewSession(
 
         override fun onPageCommitVisible(view: WebView, url: String) {
             val pageUrl = currentUrl(url) ?: return
-            if (pageUrl != currentUrl(view.url)) return
-            navigation.commit(pageUrl)
+            if (pageUrl != currentUrl(view.url) || !navigation.commit(pageUrl)) return
+            // Some providers report onPageStarted before requesting the document.
+            pageRequest = mainFrameRequests.get()
             finishedCandidate?.let { verifyFinishedPage(view, it) }
         }
 
@@ -373,6 +388,23 @@ class WebViewSession(
                 "TLS certificate error at ${WebViewUrlPolicy.sanitizeForLog(error.url)}"
             )
         }
+    }
+
+    private fun requestTargetsNewDocument(current: String?, target: String): Boolean {
+        val from = current?.toHttpUrlOrNull() ?: return true
+        val to = target.toHttpUrlOrNull() ?: return true
+        return from.fragment == to.fragment || from.newBuilder().fragment(null).build() !=
+            to.newBuilder().fragment(null).build()
+    }
+
+    private fun mainFrameRequestStarted(view: WebView) {
+        if (collecting) {
+            failCollection()
+            return
+        }
+        navigation.requestStarted()
+        cancelSettleTimer()
+        activity?.onPageStateChanged(view.url, view.title, false)
     }
 
     private fun HopResponse.toWebResourceResponse(): WebResourceResponse {
@@ -548,7 +580,7 @@ class WebViewSession(
     }
 
     private fun startCompletion() {
-        if (finished.get() || customJsPending) return
+        if (!canConfirm()) return
         val view = webView ?: return
         val page = navigation.beginCollection(currentUrl(view.url)) ?: return
         val token = documentToken ?: return failCollection()
@@ -559,20 +591,21 @@ class WebViewSession(
             ?: "({v: 'missing'})"
         // Keep JS, HTML and document cookies in one renderer task. The token detects
         // same-URL document replacement even before WebView delivers navigation callbacks.
-        val snapshotScript = """(function() {
+        // Create the return-value reader outside this scope to preserve page variable names.
+        val snapshotScript = """(function(readReturnValue) {
             if (window.__vflowDocumentToken !== '$token') return null;
             var url = location.href;
-            var result = $returnScript;
+            var result = readReturnValue();
             var html = ${JsScripts.buildDocumentHtmlScript()};
             var cookie = ${JsScripts.buildDocumentCookieScript()};
             if (window.__vflowDocumentToken !== '$token' || location.href !== url) return null;
             return {url: url, result: result, html: html, cookie: cookie.value, title: document.title};
-        })()"""
+        })(function() { return $returnScript; })"""
         evaluateAsync(view, snapshotScript, JS_EVAL_TIMEOUT_MS) { result ->
             if (finished.get()) return@evaluateAsync
             val snapshot = JsScripts.parseDocumentSnapshot(result)
             if (snapshot == null || currentUrl(snapshot.url) != page.url ||
-                !navigation.isCurrent(page, currentUrl(view.url))
+                !isCollectionCurrent(view, page)
             ) {
                 failCollection()
             } else {
@@ -599,7 +632,7 @@ class WebViewSession(
             evaluateAsync(view, script, JS_EVAL_TIMEOUT_MS) { result ->
                 if (finished.get()) return@evaluateAsync
                 if (currentUrl(JsScripts.decodeStringResult(result)) != page.url ||
-                    !navigation.isCurrent(page, currentUrl(view.url))
+                    !isCollectionCurrent(view, page)
                 ) {
                     failCollection()
                     return@evaluateAsync
@@ -610,6 +643,9 @@ class WebViewSession(
             }
         }
     }
+
+    private fun isCollectionCurrent(view: WebView, page: WebViewNavigation.Page): Boolean =
+        pageRequest == mainFrameRequests.get() && navigation.isCurrent(page, currentUrl(view.url))
 
     private fun failCollection() = fail(SessionFailure.NETWORK, "page changed or became unavailable during collection")
 

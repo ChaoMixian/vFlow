@@ -10,6 +10,7 @@ internal class WebViewNavigation {
         private set
     private var committed = false
     private var failed = false
+    private var pending = false
     private var ready: Page? = null
     var collecting: Page? = null
         private set
@@ -20,10 +21,20 @@ internal class WebViewNavigation {
         ready = null
         committed = false
         failed = false
+        pending = false
     }
 
-    fun commit(url: String) {
-        if (current?.url == url) committed = true
+    fun requestStarted() {
+        pending = true
+        ready = null
+        committed = false
+    }
+
+    fun commit(url: String): Boolean {
+        if (current?.url != url || failed) return false
+        committed = true
+        pending = false
+        return true
     }
 
     fun finishCandidate(url: String, visibleUrl: String?): Page? =
@@ -59,8 +70,8 @@ internal class WebViewNavigation {
         ?.also { collecting = it }
 
     fun isCurrentDocument(page: Page, visibleUrl: String?): Boolean =
-        !failed && page.generation == documentGeneration && current != null && current?.url == visibleUrl
+        !failed && !pending && page.generation == documentGeneration && current != null && current?.url == visibleUrl
 
     fun isCurrent(page: Page, visibleUrl: String?): Boolean =
-        !failed && current == page && page.url == visibleUrl
+        !failed && !pending && current == page && page.url == visibleUrl
 }
