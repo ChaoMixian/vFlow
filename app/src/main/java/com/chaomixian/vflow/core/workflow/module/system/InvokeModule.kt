@@ -13,7 +13,6 @@ import com.chaomixian.vflow.core.types.VTypeRegistry
 import com.chaomixian.vflow.core.types.basic.*
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.permissions.Permission
-import com.chaomixian.vflow.services.ShellManager
 import com.chaomixian.vflow.ui.workflow_editor.PillUtil
 import androidx.core.net.toUri
 
@@ -56,7 +55,11 @@ class InvokeModule : BaseModule() {
     private val modes = listOf(MODE_URI, MODE_ACTIVITY, MODE_BROADCAST, MODE_SERVICE)
 
     override fun getRequiredPermissions(step: ActionStep?): List<Permission> {
-        return ShellManager.getRequiredPermissions(com.chaomixian.vflow.core.logging.LogManager.applicationContext)
+        // 所有调用方式都直接使用应用自身 UID：ACTION_VIEW 的 scheme 解析只会命中
+        // 已导出组件，广播/服务也由系统按调用方 UID 校验。这里不存在 Shell 路径，
+        // 因此不应为了普通 scheme 启动而要求 Shizuku/Root。
+        // 需要特权身份的目标应继续使用 LaunchApp 的“使用 Shell 命令”或专属 Shell 模块。
+        return emptyList()
     }
 
     override fun getInputs(): List<InputDefinition> = listOf(
