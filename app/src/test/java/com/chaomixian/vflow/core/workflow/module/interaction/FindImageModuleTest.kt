@@ -37,6 +37,56 @@ class FindImageModuleTest {
     private val module = FindImageModule(backend)
 
     @Test
+    fun `template decode failure returns failure without allocating resources`() = runBlocking {
+        backend.decodeTemplate = false
+
+        assertEquals(
+            ExecutionResult.Failure("加载失败", "无法加载模板图片。"),
+            module.execute(context()) {}
+        )
+        assertTrue(backend.images.isEmpty())
+        assertTrue(backend.captures.isEmpty())
+    }
+
+    @Test
+    fun `progress failures before screen load recycle the template and keep no artifacts`() = runBlocking {
+        val failure = IllegalStateException("progress failed")
+
+        val captureContext = context()
+        val captureFailure = runCatching {
+            module.execute(captureContext) {
+                if (it.message == "正在截取屏幕...") throw failure
+            }
+        }.exceptionOrNull()
+        assertSame(failure, captureFailure)
+        assertEquals(listOf(1), backend.images.map { it.recycles })
+        assertTrue(backend.captures.isEmpty())
+
+        val externalContext = context("external-screenshot")
+        val externalFailure = runCatching {
+            module.execute(externalContext) {
+                if (it.message == "正在使用外部截图...") throw failure
+            }
+        }.exceptionOrNull()
+        assertSame(failure, externalFailure)
+        assertEquals(listOf(1, 1), backend.images.map { it.recycles })
+    }
+
+    @Test
+    fun `capture exception deletes the temporary file and recycles the template`() = runBlocking {
+        val failure = IllegalStateException("capture failed")
+        backend.onCapture = { throw failure }
+
+        val thrown = runCatching { module.execute(context()) {} }.exceptionOrNull()
+        assertSame(failure, thrown)
+        assertEquals(1, backend.images.single().recycles)
+        assertFalse(backend.captures.single().exists())
+
+        backend.onCapture = {}
+        assertSuccessfulMatch(context())
+    }
+
+    @Test
     fun `external screenshot decode failure releases template and preserves caller file`() = runBlocking {
         val screenshot = temp.newFile()
         val context = context(screenshot.toURI().toString())
@@ -189,6 +239,20 @@ class FindImageModuleTest {
         assertEquals(listOf(1, 1), backend.images.map { it.recycles })
     }
 
+    @Test
+    fun `progress failure after a successful match propagates after both bitmaps are released`() = runBlocking {
+        val failure = IllegalStateException("final progress failed")
+
+        val thrown = runCatching {
+            module.execute(context("external-screenshot")) {
+                if (it.message.startsWith("找到 ")) throw failure
+            }
+        }.exceptionOrNull()
+
+        assertSame(failure, thrown)
+        assertEquals(listOf(1, 1), backend.images.map { it.recycles })
+    }
+
     private suspend fun assertSuccessfulMatch(context: ExecutionContext) {
         val progress = mutableListOf<String>()
         val result = module.execute(context) { progress.add(it.message) }
@@ -234,6 +298,7 @@ class FindImageModuleTest {
     private class FakeBackend : FindImageModule.ImageBackend {
         val images = mutableListOf<FakeBitmap>()
         val captures = mutableListOf<File>()
+        var decodeTemplate = true
         var decodeScreenshot = true
         var captureResult = true
         var onCapture: suspend () -> Unit = {}
@@ -241,7 +306,10 @@ class FindImageModuleTest {
         var lastThreshold = Double.NaN
 
         override fun loadBitmap(context: Context, dataString: String): FakeBitmap? {
-            if (dataString == "template") return FakeBitmap(width = 6, height = 8).also(images::add)
+            if (dataString == "template") {
+                if (!decodeTemplate) return null
+                return FakeBitmap(width = 6, height = 8).also(images::add)
+            }
             if (!decodeScreenshot) return null
             return FakeBitmap(width = 100, height = 100).also(images::add)
         }
