@@ -174,13 +174,18 @@ object WebViewUrlPolicy {
         return lower in HOP_BY_HOP_HEADERS || lower == "set-cookie" || lower == "set-cookie2"
     }
 
-    /** Recognizes conventional credential header names, including common custom prefixes. */
+    private val CREDENTIAL_NAME_PARTS = setOf("auth", "key", "signature", "session", "sessionid")
+    private val CREDENTIAL_NAME_MATCHES = setOf(
+        "authorization", "authentication", "token", "apikey", "accesskey", "authkey",
+        "secret", "credential", "password"
+    )
+
+    /** Recognizes conventional credential names and their prefixed variants. */
     fun isSensitiveHeader(name: String): Boolean {
         val lower = name.lowercase(Locale.US)
-        val compact = lower.replace("-", "").replace("_", "")
-        return lower in setOf("cookie", "cookie2", "authorization", "proxy-authorization") ||
-            "token" in compact || "apikey" in compact || "secret" in compact ||
-            "credential" in compact || "password" in compact ||
-            lower.split('-', '_').any { it in setOf("auth", "signature", "session", "sessionid") }
+        val parts = lower.split('-', '_', '.')
+        val compact = parts.joinToString("")
+        return lower == "cookie" || lower == "cookie2" ||
+            parts.any { it in CREDENTIAL_NAME_PARTS } || CREDENTIAL_NAME_MATCHES.any { it in compact }
     }
 }

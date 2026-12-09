@@ -15,7 +15,7 @@
 
 初始跳转完成后，WebView 在最终网址渲染中继已经获取的响应，相对链接与页面来源以最终网址为准。`status_code` 是最终中继响应的真实状态码。初始链的中间 3xx 和 `Location` 属于中继过程，页面和工作流只收到最终响应。304 和无有效目标的跳转会导致执行失败。后续页面导航由 WebView 处理，工作流仅在确认的文档仍是初始中继交付的文档时输出中继状态和请求/响应头。
 
-`cookies` 保留 Cookie 名称与可用属性，所有值均为 `[redacted]`，包括 HttpOnly Cookie。`request_headers` 和 `response_headers` 会屏蔽 Cookie、Authorization 以及名称含 API key、token、secret、credential 等的凭据头。`Set-Cookie` 和 `Set-Cookie2` 从响应输出中移除。`final_url` 返回文档地址并保留查询参数，工作流进度和网络错误中的网址会移除查询参数、片段和用户信息。
+`cookies` 保留 Cookie 名称与可用属性，所有值均为 `[redacted]`，包括 HttpOnly Cookie。`request_headers` 和 `response_headers` 会屏蔽 Cookie 及使用 Authorization、Auth、Key、Token、Secret 等名称的凭据头（例如 `X-Access-Key` 和 `X-Forwarded-Authorization`）。`Set-Cookie` 和 `Set-Cookie2` 从响应输出中移除。`final_url` 返回文档地址并保留查询参数，工作流进度和网络错误中的网址会移除查询参数、片段和用户信息。
 
 ## API列表
 

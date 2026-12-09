@@ -121,24 +121,28 @@ class WebViewSession(
         mainHandler.post { fail(failure, detail) }
     }
 
-    /** 确认界面中按下了确认按钮（主线程）。
-     *  The confirm button was pressed on the confirmation screen (main
-     *  thread). */
-    fun confirmFromUi() {
-        if (canConfirm()) startCompletion()
+    /** The page and network request shown as confirmable in the toolbar. */
+    internal data class Confirmation(val page: WebViewNavigation.Page, val request: Long)
+
+    internal fun confirmFromUi(expected: Confirmation): Boolean {
+        if (startCompletion(expected)) return true
+        webView?.let(::publishConfirmation)
+        return false
     }
 
-    fun canConfirm(): Boolean = !finished.get() && !customJsPending &&
-        pendingResponse.get() == null && pageRequest == mainFrameRequests.get() &&
-        navigation.canConfirm(currentUrl(webView?.url))
+    fun canConfirm(): Boolean = confirmation() != null
 
-    /** 确认界面被销毁（主线程）。
-     *  The confirmation screen was destroyed (main thread). */
-    fun onActivityDestroyed(confirmed: Boolean) {
+    internal fun confirmation(): Confirmation? {
+        if (finished.get() || customJsPending || pendingResponse.get() != null ||
+            mainFrameRequests.get() != pageRequest || documentToken == null
+        ) return null
+        val page = navigation.confirmablePage(currentUrl(webView?.url)) ?: return null
+        return Confirmation(page, pageRequest)
+    }
+
+    fun onActivityDestroyed() {
         activity = null
-        if (!confirmed && !finished.get()) {
-            fail(SessionFailure.CANCELLED)
-        }
+        if (!collecting && !finished.get()) fail(SessionFailure.CANCELLED)
     }
 
     /** 附着由后台驱动或确认界面创建的 WebView。
@@ -263,7 +267,7 @@ class WebViewSession(
      */
     private inner class TitleChromeClient : android.webkit.WebChromeClient() {
         override fun onReceivedTitle(view: WebView, title: String?) {
-            activity?.onPageStateChanged(view.url, title, canConfirm())
+            activity?.onPageStateChanged(view.url, title, confirmation())
         }
     }
 
@@ -278,7 +282,8 @@ class WebViewSession(
             if (response == null) {
                 // Some providers deliver onPageStarted only when the response commits.
                 // Disable confirmation while the browser is still waiting for headers.
-                val sequence = mainFrameRequests.incrementAndGet()
+                val sequence = mainFrameRequests.updateAndGet { if (it == REQUESTS_CLOSED) it else it + 1 }
+                if (sequence == REQUESTS_CLOSED) return null
                 mainHandler.post {
                     if (!finished.get() && sequence > pageRequest) mainFrameRequestStarted(view)
                 }
@@ -332,12 +337,12 @@ class WebViewSession(
             customJsPending = false
             jsErrorText = ""
             cancelSettleTimer()
-            activity?.onPageStateChanged(pageUrl, view.title, false)
+            activity?.onPageStateChanged(pageUrl, view.title, null)
         }
 
         override fun onPageCommitVisible(view: WebView, url: String) {
             val pageUrl = currentUrl(url) ?: return
-            if (pageUrl != currentUrl(view.url) || !navigation.commit(pageUrl)) return
+            if (navigation.current?.url != currentUrl(view.url) || !navigation.commit(pageUrl)) return
             // Some providers report onPageStarted before requesting the document.
             pageRequest = mainFrameRequests.get()
             finishedCandidate?.let { verifyFinishedPage(view, it) }
@@ -358,10 +363,12 @@ class WebViewSession(
                 failCollection()
                 return
             }
-            if (pageUrl == navigation.current?.url || pageUrl != currentUrl(view.url)) return
+            if (isReload || pageUrl == navigation.current?.url || pageUrl != currentUrl(view.url) ||
+                mainFrameRequests.get() != pageRequest
+            ) return
             navigation.sameDocumentUrlChanged(pageUrl)
-            activity?.onPageStateChanged(view.url, view.title, canConfirm())
-            if (spec.headless && canConfirm()) armSettleTimer()
+            finishedCandidate?.let { verifyFinishedPage(view, it) }
+            publishConfirmation(view)
         }
 
         override fun onReceivedError(
@@ -404,7 +411,7 @@ class WebViewSession(
         }
         navigation.requestStarted()
         cancelSettleTimer()
-        activity?.onPageStateChanged(view.url, view.title, false)
+        activity?.onPageStateChanged(view.url, view.title, null)
     }
 
     private fun HopResponse.toWebResourceResponse(): WebResourceResponse {
@@ -445,7 +452,9 @@ class WebViewSession(
     private fun currentUrl(url: String?): String? = url?.toHttpUrlOrNull()?.toString()
 
     private fun verifyFinishedPage(view: WebView, page: WebViewNavigation.Page) {
-        if (finished.get() || verifyingPage == page || !navigation.canVerify(page, currentUrl(view.url))) return
+        if (!isActiveDocument(page) || verifyingPage?.documentGeneration == page.documentGeneration ||
+            !navigation.canVerify(page, currentUrl(view.url))
+        ) return
         verifyingPage = page
         val token = UUID.randomUUID().toString()
         // Android does not supply a navigation ID with onPageFinished. For a same-URL
@@ -457,32 +466,44 @@ class WebViewSession(
         })()"""
         evaluateAsync(view, script, JS_EVAL_TIMEOUT_MS) { result ->
             if (verifyingPage == page) verifyingPage = null
-            if (finished.get() || currentUrl(JsScripts.decodeStringResult(result)) != page.url ||
-                !navigation.markReady(page, currentUrl(view.url))
-            ) return@evaluateAsync
+            if (!isActiveDocument(page)) return@evaluateAsync
+            val renderedUrl = currentUrl(JsScripts.decodeStringResult(result)) ?: return@evaluateAsync
+            val visibleUrl = currentUrl(view.url)
+            if (renderedUrl != visibleUrl) {
+                // A same-document URL change may race with the renderer callback.
+                if (navigation.current != page) verifyFinishedPage(view, page)
+                return@evaluateAsync
+            }
+            if (!navigation.markReady(page, visibleUrl)) return@evaluateAsync
             documentToken = token
+            finishedCandidate = null
             runCustomJsAndSettle(view, page)
         }
     }
 
+    private fun isActiveDocument(page: WebViewNavigation.Page): Boolean = !finished.get() &&
+        pageRequest == mainFrameRequests.get() && navigation.isCurrentDocument(page)
+
+    private fun publishConfirmation(view: WebView) {
+        val ready = confirmation()
+        activity?.onPageStateChanged(view.url, view.title, ready)
+        if (spec.headless && ready != null) armSettleTimer()
+    }
+
     private fun runCustomJsAndSettle(view: WebView, page: WebViewNavigation.Page) {
-        if (finished.get() || collecting) return
+        if (!isActiveDocument(page) || collecting) return
         if (spec.hasCustomJs && jsRuns < MAX_JS_RUNS) {
             jsRuns++
             customJsPending = true
-            activity?.onPageStateChanged(view.url, view.title, false)
+            publishConfirmation(view)
             runCustomJs(view, page) { errorText ->
-                if (finished.get() || documentToken == null || !navigation.isCurrentDocument(page, currentUrl(view.url))) {
-                    return@runCustomJs
-                }
+                if (!isActiveDocument(page)) return@runCustomJs
                 customJsPending = false
                 jsErrorText = errorText
-                activity?.onPageStateChanged(view.url, view.title, canConfirm())
-                if (spec.headless) armSettleTimer()
+                publishConfirmation(view)
             }
         } else {
-            activity?.onPageStateChanged(view.url, view.title, canConfirm())
-            if (spec.headless) armSettleTimer()
+            publishConfirmation(view)
         }
     }
 
@@ -511,7 +532,7 @@ class WebViewSession(
      */
     private fun runCustomJs(view: WebView, page: WebViewNavigation.Page, onDone: (String) -> Unit) {
         evaluateAsync(view, JsScripts.buildCustomJsAttemptScript(spec.customJs), JS_EVAL_TIMEOUT_MS) { attemptResult ->
-            if (finished.get() || !navigation.isCurrent(page, currentUrl(view.url))) return@evaluateAsync
+            if (!isActiveDocument(page)) return@evaluateAsync
             when (val attempt = JsScripts.parseCustomJsAttempt(attemptResult)) {
                 is JsScripts.CustomJsAttempt.Ran -> onDone(attempt.error ?: "")
                 is JsScripts.CustomJsAttempt.NeedsRecovery ->
@@ -541,9 +562,7 @@ class WebViewSession(
     }
 
     private val settleRunnable = Runnable {
-        if (!finished.get() && !collecting && spec.headless) {
-            startCompletion()
-        }
+        if (spec.headless) confirmation()?.let(::startCompletion)
     }
 
     private val watchdogRunnable: Runnable = object : Runnable {
@@ -579,13 +598,17 @@ class WebViewSession(
         }
     }
 
-    private fun startCompletion() {
-        if (!canConfirm()) return
-        val view = webView ?: return
-        val page = navigation.beginCollection(currentUrl(view.url)) ?: return
-        val token = documentToken ?: return failCollection()
+    private fun startCompletion(expected: Confirmation): Boolean {
+        val view = webView ?: return false
+        val token = documentToken ?: return false
+        if (confirmation() != expected) return false
+        // Reserve the displayed page only if no main-frame request appeared during validation.
+        if (!mainFrameRequests.compareAndSet(expected.request, expected.request) ||
+            !navigation.beginCollection(expected.page, currentUrl(view.url))
+        ) return false
+        val page = expected.page
         cancelSettleTimer()
-        activity?.onPageStateChanged(view.url, view.title, false)
+        activity?.onPageStateChanged(view.url, view.title, null)
 
         val returnScript = spec.returnVariable?.let(JsScripts::buildReturnVariableScript)
             ?: "({v: 'missing'})"
@@ -605,21 +628,23 @@ class WebViewSession(
             if (finished.get()) return@evaluateAsync
             val snapshot = JsScripts.parseDocumentSnapshot(result)
             if (snapshot == null || currentUrl(snapshot.url) != page.url ||
-                !isCollectionCurrent(view, page)
+                !isCollectionCurrent(view, expected)
             ) {
                 failCollection()
             } else {
-                collectCookies(view, page, token, snapshot)
+                collectCookies(view, expected, token, snapshot)
             }
         }
+        return true
     }
 
     private fun collectCookies(
         view: WebView,
-        page: WebViewNavigation.Page,
+        expected: Confirmation,
         token: String,
         snapshot: JsScripts.DocumentSnapshot
     ) {
+        val page = expected.page
         val collector = cookieCollector
         val urls = (initialResult?.hopUrls.orEmpty() + page.url).distinct()
         relayScope.launch {
@@ -632,20 +657,20 @@ class WebViewSession(
             evaluateAsync(view, script, JS_EVAL_TIMEOUT_MS) { result ->
                 if (finished.get()) return@evaluateAsync
                 if (currentUrl(JsScripts.decodeStringResult(result)) != page.url ||
-                    !isCollectionCurrent(view, page)
+                    !isCollectionCurrent(view, expected)
                 ) {
                     failCollection()
                     return@evaluateAsync
                 }
                 for ((url, header) in headers) collector?.mergeCookieHeader(url, header, "cookie_manager")
                 collector?.mergeCookieHeader(page.url, snapshot.cookie, "js")
-                finishWith(page, snapshot, collector?.toOutputList().orEmpty())
+                finishWith(view, expected, snapshot, collector?.toOutputList().orEmpty())
             }
         }
     }
 
-    private fun isCollectionCurrent(view: WebView, page: WebViewNavigation.Page): Boolean =
-        pageRequest == mainFrameRequests.get() && navigation.isCurrent(page, currentUrl(view.url))
+    private fun isCollectionCurrent(view: WebView, expected: Confirmation): Boolean =
+        mainFrameRequests.get() == expected.request && navigation.isCurrent(expected.page, currentUrl(view.url))
 
     private fun failCollection() = fail(SessionFailure.NETWORK, "page changed or became unavailable during collection")
 
@@ -679,12 +704,13 @@ class WebViewSession(
     }
 
     private fun finishWith(
-        page: WebViewNavigation.Page,
+        view: WebView,
+        expected: Confirmation,
         document: JsScripts.DocumentSnapshot,
         cookies: List<Map<String, Any?>>
     ) {
         val finalResponse = initialResult?.response
-        val responseMatches = initialGeneration == page.generation && finalResponse?.requestedUrl == page.url
+        val responseMatches = finalResponse != null && initialGeneration == expected.page.documentGeneration
         val snapshot = WebViewOutputCollector.WebViewSnapshot(
             finalUrl = document.url,
             pageTitle = document.title,
@@ -697,13 +723,23 @@ class WebViewSession(
             jsError = jsErrorText,
             responseInfoMatchesDisplayedPage = responseMatches
         )
-        complete(SessionOutcome.Completed(WebViewOutputCollector.buildOutputs(snapshot)))
+        val outputs = WebViewOutputCollector.buildOutputs(snapshot)
+        // Claim completion against the same network generation. Interception may run
+        // concurrently while the main thread assembles the output.
+        if (!isCollectionCurrent(view, expected) ||
+            !mainFrameRequests.compareAndSet(expected.request, REQUESTS_CLOSED)
+        ) {
+            failCollection()
+            return
+        }
+        complete(SessionOutcome.Completed(outputs))
     }
 
     private fun complete(outcome: SessionOutcome) {
         if (!finished.compareAndSet(false, true)) return
+        mainFrameRequests.set(REQUESTS_CLOSED)
         relayScope.cancel()
-        activity?.onPageStateChanged(webView?.url, webView?.title, false)
+        activity?.onPageStateChanged(webView?.url, webView?.title, null)
         completion.complete(outcome)
         cleanup()
     }
@@ -743,6 +779,8 @@ class WebViewSession(
     }
 
     companion object {
+        private const val REQUESTS_CLOSED = -1L
+
         /** 后台模式最后一次主框架加载后的静默期。
          *  Quiet period after the last main-frame load in headless mode. */
         private const val SETTLE_MS = 2_000L

@@ -21,9 +21,9 @@ class WebViewNavigationTest {
 
         assertNull(navigation.finishCandidate(a, b))
         assertFalse(navigation.markReady(old, b))
-        assertFalse(navigation.canConfirm(b))
+        assertNull(navigation.confirmablePage(b))
         assertTrue(navigation.markReady(current, b))
-        assertTrue(navigation.canConfirm(b))
+        assertEquals(current, navigation.confirmablePage(b))
     }
 
     @Test
@@ -33,7 +33,7 @@ class WebViewNavigationTest {
         assertTrue(navigation.markReady(old, a))
         navigation.requestStarted()
 
-        assertFalse(navigation.canConfirm(a))
+        assertNull(navigation.confirmablePage(a))
         assertFalse(navigation.markReady(old, a))
         assertFalse(navigation.isCurrent(old, a))
         val current = navigation.start(b)
@@ -70,7 +70,38 @@ class WebViewNavigationTest {
         assertTrue(navigation.fail(a))
         assertNull(navigation.finishCandidate(a, a))
         assertFalse(navigation.markReady(page, a))
-        assertFalse(navigation.canConfirm(a))
+        assertNull(navigation.confirmablePage(a))
+    }
+
+    @Test
+    fun `same-document URL change keeps document identity and refreshes the confirmation binding`() {
+        val page = navigation.start(a)
+        val fragment = "$a#details"
+        navigation.sameDocumentUrlChanged(fragment)
+        assertTrue(navigation.commit(a))
+        assertTrue(navigation.markReady(page, fragment))
+
+        val confirmable = navigation.confirmablePage(fragment)!!
+        assertEquals(page.documentGeneration, confirmable.documentGeneration)
+        assertFalse(navigation.isCurrent(page, fragment))
+        assertTrue(navigation.isCurrentDocument(page))
+        assertFalse(navigation.beginCollection(page, fragment))
+        assertNull(navigation.collecting)
+        assertTrue(navigation.beginCollection(confirmable, fragment))
+    }
+
+    @Test
+    fun `stale confirmation after navigation is rejected and the current page can still be confirmed`() {
+        val old = navigation.start(a)
+        navigation.commit(a)
+        assertTrue(navigation.markReady(old, a))
+        val next = navigation.start(b)
+        navigation.commit(b)
+        assertTrue(navigation.markReady(next, b))
+
+        assertFalse(navigation.beginCollection(old, b))
+        assertNull(navigation.collecting)
+        assertTrue(navigation.beginCollection(next, b))
     }
 
     @Test
@@ -78,7 +109,7 @@ class WebViewNavigationTest {
         val page = navigation.start(a)
         navigation.commit(a)
         assertTrue(navigation.markReady(page, a))
-        assertEquals(page, navigation.beginCollection(a))
+        assertTrue(navigation.beginCollection(page, a))
         assertFalse(navigation.isCurrent(page, b))
 
         navigation.sameDocumentUrlChanged(b)
@@ -86,6 +117,6 @@ class WebViewNavigationTest {
         assertFalse(navigation.isCurrent(page, a))
         navigation.start(a)
         assertFalse(navigation.isCurrent(page, a))
-        assertFalse(navigation.canConfirm(a))
+        assertNull(navigation.confirmablePage(a))
     }
 }

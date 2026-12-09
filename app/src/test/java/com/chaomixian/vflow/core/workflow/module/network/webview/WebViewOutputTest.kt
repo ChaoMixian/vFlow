@@ -114,13 +114,18 @@ class WebViewOutputCollectorTest {
 
     @Test
     fun `custom credential names are redacted in request and response headers`() {
-        val names = listOf("X-Api-Key", "X_Access_TOKEN", "x-client-secret", "X-Session-Id", "Authorization")
+        val names = listOf(
+            "x-aCcEsS-kEy", "X-Forwarded-Authorization", "Proxy-Authorization", "Authorization",
+            "X-Api-Key", "X_Access_TOKEN", "X-Auth", "X-AuthKey", "X-Key", "X-Client-Key",
+            "X-Client-Secret", "X-Session-Id"
+        )
         val source = names.map { it to "private-value" } + ("X-Trace" to "visible")
         val outputs = WebViewOutputCollector.buildOutputs(snapshot(headers = source, requestHeaders = source))
         for (field in listOf("request_headers", "response_headers")) {
             val headers = outputs[field] as Map<*, *>
             names.forEach { assertEquals(WebViewOutputCollector.REDACTED, headers[it]) }
             assertEquals("visible", headers["X-Trace"])
+            assertTrue(headers.values.none { it.toString().contains("private-value") })
         }
     }
 

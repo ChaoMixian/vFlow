@@ -23,6 +23,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.chaomixian.vflow.R
+import com.chaomixian.vflow.core.workflow.module.network.webview.WebViewSession
 import com.chaomixian.vflow.core.workflow.module.network.webview.WebViewSessionManager
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.snackbar.Snackbar
@@ -62,9 +63,8 @@ class WebViewConfirmationActivity : AppCompatActivity() {
     private lateinit var toolbar: MaterialToolbar
     private lateinit var insecureWarning: TextView
     private var webView: WebView? = null
-    private var session: com.chaomixian.vflow.core.workflow.module.network.webview.WebViewSession? = null
-    private var confirmed = false
-    private var confirmEnabled = false
+    private var session: WebViewSession? = null
+    private var confirmation: WebViewSession.Confirmation? = null
     private var checkMenuItem: MenuItem? = null
     private var displayedUrl: String = ""
 
@@ -135,14 +135,14 @@ class WebViewConfirmationActivity : AppCompatActivity() {
      * shows a warning; the confirm button is enabled only after the final
      * page finished and the relay chain ended.
      */
-    fun onPageStateChanged(url: String?, title: String?, canConfirm: Boolean) {
+    internal fun onPageStateChanged(url: String?, title: String?, ready: WebViewSession.Confirmation?) {
         val currentUrl = url?.takeIf { it.isNotBlank() } ?: session?.spec?.url
         displayedUrl = WebViewUiLogic.displayUrl(currentUrl)
         applyToolbarTitle()
         toolbar.subtitle = WebViewUiLogic.pageSubtitle(title)
         updateInsecureWarning(currentUrl)
-        confirmEnabled = canConfirm
-        checkMenuItem?.isEnabled = canConfirm
+        confirmation = ready
+        checkMenuItem?.isEnabled = ready != null
     }
 
     private fun applyToolbarTitle() {
@@ -158,7 +158,7 @@ class WebViewConfirmationActivity : AppCompatActivity() {
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_webview_confirmation, menu)
         checkMenuItem = menu.findItem(R.id.action_webview_check)
-        checkMenuItem?.isEnabled = confirmEnabled
+        checkMenuItem?.isEnabled = confirmation != null
         return true
     }
 
@@ -173,31 +173,14 @@ class WebViewConfirmationActivity : AppCompatActivity() {
     }
 
     private fun onCheckPressed() {
-        if (confirmed) return
-        if (!confirmEnabled || session?.canConfirm() != true) {
+        val expected = confirmation
+        if (expected == null || session?.confirmFromUi(expected) != true) {
             Snackbar.make(
                 findViewById(android.R.id.content),
                 R.string.webview_confirmation_not_ready,
                 Snackbar.LENGTH_SHORT
             ).show()
-            return
         }
-        confirmed = true
-        val view = webView
-        if (view == null) {
-            finish()
-            return
-        }
-        // 告知用户模块正在收尾（收集很快）。
-        // Tell the user the module is wrapping up (collection is quick).
-        runCatching {
-            Snackbar.make(
-                findViewById(android.R.id.content),
-                R.string.webview_confirmation_check,
-                Snackbar.LENGTH_SHORT
-            ).show()
-        }
-        session?.confirmFromUi()
     }
 
     override fun onDestroy() {
@@ -209,7 +192,7 @@ class WebViewConfirmationActivity : AppCompatActivity() {
         // we only release the screen's references.
         webView = null
         if (currentSession != null) {
-            currentSession.onActivityDestroyed(confirmed)
+            currentSession.onActivityDestroyed()
         }
         if (view != null) {
             runCatching { (view.parent as? android.view.ViewGroup)?.removeView(view) }

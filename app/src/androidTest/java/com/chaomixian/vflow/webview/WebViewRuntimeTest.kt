@@ -351,7 +351,7 @@ class WebViewRuntimeTest {
         onMain { activity.findViewById<WebView>(R.id.webview_confirmation).loadUrl(server.url("/next")) }
         assertTrue(awaitCondition(1_500) { !readConfirmationUi(activity).checkEnabled })
         assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
-        onMain { session.confirmFromUi() }
+        onMain { pressConfirm(activity) }
 
         val outputs = completed(runBlocking { withTimeout(15_000) { session.await() } })
         assertEquals(server.url("/next"), outputs["final_url"])
@@ -390,13 +390,119 @@ class WebViewRuntimeTest {
             }
         }
         val session = startSession(spec(server.url("/start"), headless = false, returnVariable = "result.value"))
-        assertNotNull(waitForConfirmationActivity(20_000))
+        val activity = waitForConfirmationActivity(20_000)!!
         assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
-        onMain { session.confirmFromUi() }
+        onMain { pressConfirm(activity) }
 
         val result = failed(runBlocking { withTimeout(15_000) { session.await() } })
         assertEquals(SessionFailure.NETWORK, result.failure)
         assertTrue(result.detail.orEmpty().contains("during collection"))
+    }
+
+    @Test
+    fun customJsHistoryAndHashChangesKeepTheSameDocumentConfirmable() {
+        val server = httpServer {
+            TestResponse.html("<title>Same document</title><p id='marker'>original</p>")
+                .copy(statusCode = 201, reasonPhrase = "Created")
+        }
+        val session = startSession(spec(
+            server.url("/start"), headless = false, returnVariable = "runs",
+            customJs = """
+                window.runs = (window.runs || 0) + 1;
+                history.pushState({}, '', '/step');
+                history.replaceState({}, '', '/final');
+                location.hash = 'marker';
+                document.querySelector('#marker').textContent = 'changed';
+            """.trimIndent()
+        ))
+        val activity = waitForConfirmationActivity(20_000)!!
+        assertTrue(awaitCondition(15_000) {
+            onMain { session.canConfirm() && session.confirmation()?.page?.url == server.url("/final#marker") }
+        })
+        assertTrue(readConfirmationUi(activity).checkEnabled)
+        onMain { pressConfirm(activity) }
+
+        val outputs = completed(runBlocking { withTimeout(15_000) { session.await() } })
+        assertEquals(server.url("/final#marker"), outputs["final_url"])
+        assertEquals(1L, outputs["return_value"])
+        assertEquals(201, outputs["status_code"])
+        assertTrue((outputs["response_body"] as String).contains(">changed</p>"))
+        assertEquals(listOf("/start"), server.requests.filter { it.path != "/favicon.ico" }.map { it.path })
+    }
+
+    @Test
+    fun pageHistoryChangeBeforeLoadCompleteStillAllowsConfirmation() {
+        val server = httpServer { request ->
+            when (request.path) {
+                "/start" -> TestResponse.html("""
+                    <title>Before load</title>
+                    <script>history.replaceState({}, '', '/renamed');</script>
+                    <img src='/slow'>
+                """.trimIndent())
+                "/slow" -> TestResponse(204, "No Content", delayMs = 400)
+                else -> notFound()
+            }
+        }
+        val session = startSession(spec(server.url("/start"), headless = false))
+        val activity = waitForConfirmationActivity(20_000)!!
+        assertTrue(awaitCondition(15_000) {
+            onMain { session.confirmation()?.page?.url == server.url("/renamed") }
+        })
+        onMain { pressConfirm(activity) }
+
+        val outputs = completed(runBlocking { withTimeout(15_000) { session.await() } })
+        assertEquals(server.url("/renamed"), outputs["final_url"])
+        assertEquals(200, outputs["status_code"])
+    }
+
+    @Test
+    fun staleToolbarConfirmationIsRejectedAndCanBeRetried() {
+        val server = httpServer { request ->
+            when (request.path) {
+                "/start" -> TestResponse.html("<title>First</title><p>old document</p>")
+                "/next" -> TestResponse.html("<title>Second</title><p>new document</p>")
+                else -> notFound()
+            }
+        }
+        val session = startSession(spec(server.url("/start"), headless = false))
+        val activity = waitForConfirmationActivity(20_000)!!
+        assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
+        val old = onMain { checkNotNull(session.confirmation()) }
+        onMain { activity.findViewById<WebView>(R.id.webview_confirmation).loadUrl(server.url("/next")) }
+        assertTrue(awaitCondition(15_000) {
+            onMain { session.confirmation()?.page?.url == server.url("/next") }
+        })
+        onMain {
+            val current = checkNotNull(session.confirmation())
+            // Deliver the old toolbar state just before the click. Rejection must refresh
+            // the toolbar and leave the new document available for a second click.
+            activity.onPageStateChanged(old.page.url, "First", old)
+            pressConfirm(activity)
+            assertEquals(current, session.confirmation())
+            assertFalse(session.deferred.isCompleted)
+            pressConfirm(activity)
+        }
+        val outputs = completed(runBlocking { withTimeout(15_000) { session.await() } })
+        assertEquals(server.url("/next"), outputs["final_url"])
+        assertTrue((outputs["response_body"] as String).contains("new document"))
+    }
+
+    @Test
+    fun accessKeyAndForwardedAuthorizationAreRedactedInBothOutputs() {
+        val names = listOf("X-Access-Key", "x-FoRwArDeD-AuThOrIzAtIoN")
+        val server = httpServer {
+            TestResponse.html("<title>Header output</title>").copy(headers =
+                listOf("Content-Type" to "text/html", "X-Trace" to "visible") + names.map { it to "response-sample" }
+            )
+        }
+        val outputs = completed(runHeadless(spec(server.url("/page"), headers = names.associateWith { "request-sample" })))
+        val request = server.requests.first { it.path == "/page" }
+        names.forEach { assertEquals("request-sample", request.header(it)) }
+        for (field in listOf("request_headers", "response_headers")) {
+            val headers = (outputs[field] as Map<*, *>).entries.associate { it.key.toString().lowercase() to it.value }
+            names.forEach { assertEquals("[redacted]", headers[it.lowercase()]) }
+            assertTrue(headers.values.none { it == "request-sample" || it == "response-sample" })
+        }
     }
 
     @Test
@@ -428,14 +534,15 @@ class WebViewRuntimeTest {
         headers: Map<String, String> = emptyMap(),
         method: String = "GET",
         body: String = "",
-        returnVariable: String? = null
+        returnVariable: String? = null,
+        customJs: String = ""
     ): WebViewRequestSpec {
         val result = WebViewRequestSpec.parse(
             url = url,
             method = method,
             headers = headers,
             body = body,
-            customJs = "",
+            customJs = customJs,
             returnVariable = returnVariable,
             headless = headless,
             timeoutSeconds = 60
@@ -505,6 +612,11 @@ class WebViewRuntimeTest {
         val checkEnabled: Boolean,
         val insecureWarning: Int
     )
+
+    private fun pressConfirm(activity: WebViewConfirmationActivity) {
+        val toolbar = activity.findViewById<MaterialToolbar>(R.id.toolbar_webview_confirmation)
+        assertTrue(toolbar.menu.performIdentifierAction(R.id.action_webview_check, 0))
+    }
 
     private fun readConfirmationUi(activity: Activity): ConfirmationUi = onMain {
         val toolbar = activity.findViewById<MaterialToolbar>(R.id.toolbar_webview_confirmation)
