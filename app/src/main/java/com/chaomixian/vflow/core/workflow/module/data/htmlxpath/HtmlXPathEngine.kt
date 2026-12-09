@@ -39,6 +39,9 @@
 
 package com.chaomixian.vflow.core.workflow.module.data.htmlxpath
 
+import com.chaomixian.vflow.core.types.VObject
+import com.chaomixian.vflow.core.types.VObjectFactory
+import com.chaomixian.vflow.core.types.serialization.VObjectGsonAdapter
 import com.google.gson.GsonBuilder
 import org.jsoup.Jsoup
 import org.jsoup.helper.W3CDom
@@ -148,7 +151,7 @@ object HtmlXPathEngine {
                 val element = node as? Element
                 val valueCopies = if (values.isEmpty()) 2 else 1
                 val elementCopies = if (elements.isEmpty()) 2 else 1
-                val valueOverhead = valueCopies * JSON_EMPTY_STRING_BYTES + if (i > 0) 1 else 0
+                val valueOverhead = valueCopies * EMPTY_STRING_BYTES + if (i > 0) 1 else 0
                 val elementOverhead = if (element == null) 0 else {
                     elementCopies * EMPTY_ELEMENT_BYTES + if (elements.isNotEmpty()) 1 else 0
                 }
@@ -165,11 +168,11 @@ object HtmlXPathEngine {
         val scalar = xpath.evaluate(xpathExpression, document)
         if (scalar.isNullOrEmpty()) return Evaluation(emptyList(), emptyList(), null, 0)
         val budget = OutputBudget(maxTotalBytes, 1)
-        if (maxMatches <= 0 || !budget.reserve(3 * JSON_EMPTY_STRING_BYTES)) {
+        if (maxMatches <= 0 || !budget.reserve(3 * EMPTY_STRING_BYTES)) {
             return Evaluation(emptyList(), emptyList(), null, 1, truncated = true)
         }
         val typed = typedScalar(scalar)
-        if (typed !is String && budget.reserveIfFits(2L * jsonStringBytes(scalar) + typed.toString().length)) {
+        if (typed !is String && budget.reserveIfFits(2L * jsonStringBytes(scalar) + serializedBytes(typed) - EMPTY_STRING_BYTES)) {
             return Evaluation(listOf(scalar), emptyList(), typed, 1)
         }
         val value = budget.string(scalar, copies = 3)
@@ -243,7 +246,8 @@ object HtmlXPathEngine {
             if (attr.nodeName.startsWith("xmlns")) continue
             // Keep attribute names intact. Reserve the key, quotes, colon and comma
             // before spending the remaining budget on the value.
-            val overhead = jsonStringBytes(attr.nodeName) + 5 + if (attributes.isEmpty()) 0 else 1
+            val overhead = jsonStringBytes(attr.nodeName) + 3 + EMPTY_STRING_BYTES +
+                if (attributes.isEmpty()) 0 else 1
             if (!budget.reserve(overhead * copies)) break
             attributes[attr.nodeName] = budget.string(attr.nodeValue, copies)
         }
@@ -272,18 +276,24 @@ object HtmlXPathEngine {
         return linkedMapOf("tag_name" to tag, "text" to text, "html" to html, "attributes" to attributes)
     }
 
-    // Charge compact JSON bytes (including Gson escapes) to the same budget as
-    // the lists and their first_* mirrors. The fixed output envelope always exists.
-    private val gson = GsonBuilder().serializeNulls().create()
-    private const val JSON_EMPTY_STRING_BYTES = 2
-    private val EMPTY_ELEMENT_BYTES = gson.toJson(
+    // Count the workflow's VObject JSON, including type/value wrappers, escaping,
+    // and both first_* mirrors. The fixed result envelope always exists.
+    private val gson = GsonBuilder()
+        .registerTypeHierarchyAdapter(VObject::class.java, VObjectGsonAdapter())
+        .serializeNulls()
+        .create()
+
+    private fun serializedBytes(value: Any?): Int = gson.toJson(VObjectFactory.from(value)).length
+
+    private val EMPTY_STRING_BYTES = serializedBytes("")
+    private val EMPTY_ELEMENT_BYTES = serializedBytes(
         linkedMapOf("tag_name" to "", "text" to "", "html" to "", "attributes" to emptyMap<String, String>())
-    ).length
+    )
 
     private class OutputBudget(maxBytes: Int, count: Int) {
-        var remaining = (maxBytes.coerceAtLeast(0) - gson.toJson(
+        var remaining = (maxBytes.coerceAtLeast(0) - serializedBytes(
             Evaluation(emptyList(), emptyList(), null, count).toOutputs()
-        ).length).coerceAtLeast(0)
+        )).coerceAtLeast(0)
             private set
         var truncated = false
 

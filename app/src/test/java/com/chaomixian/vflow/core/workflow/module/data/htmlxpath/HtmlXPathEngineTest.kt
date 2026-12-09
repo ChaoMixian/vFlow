@@ -9,7 +9,11 @@
 
 package com.chaomixian.vflow.core.workflow.module.data.htmlxpath
 
+import com.chaomixian.vflow.core.types.VObject
+import com.chaomixian.vflow.core.types.VObjectFactory
+import com.chaomixian.vflow.core.types.serialization.VObjectGsonAdapter
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -343,11 +347,11 @@ class HtmlXPathEngineTest {
     @Test
     fun `unicode scalar is truncated across all three copies and zero matches suppresses it`() {
         val html = "<p>${"😀&".repeat(4_000)}</p>"
-        val result = HtmlXPathEngine.evaluate(html, "string(//p)", maxTotalBytes = 400)
+        val result = HtmlXPathEngine.evaluate(html, "string(//p)", maxTotalBytes = 700)
         assertTrue(result.truncated)
         assertEquals(result.firstValue, result.scalarValue)
         assertTrue(result.firstValue.orEmpty().startsWith("😀&"))
-        assertOutputBudget(result, 400)
+        assertOutputBudget(result, 700)
 
         val hidden = HtmlXPathEngine.evaluate(html, "string(//p)", maxMatches = 0)
         assertEquals(1, hidden.matchCount)
@@ -357,8 +361,10 @@ class HtmlXPathEngineTest {
     }
 
     private fun assertOutputBudget(result: HtmlXPathEngine.Evaluation, maxBytes: Int) {
-        val json = com.google.gson.GsonBuilder().serializeNulls().create().toJson(result.toOutputs())
-        assertTrue("serialized output was ${json.toByteArray(Charsets.UTF_8).size} bytes", json.toByteArray(Charsets.UTF_8).size <= maxBytes)
+        val gson = GsonBuilder().registerTypeHierarchyAdapter(VObject::class.java, VObjectGsonAdapter())
+            .serializeNulls().create()
+        val size = gson.toJson(VObjectFactory.from(result.toOutputs())).toByteArray(Charsets.UTF_8).size
+        assertTrue("serialized output was $size bytes", size <= maxBytes)
     }
 
     @Test
