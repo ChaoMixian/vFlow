@@ -218,11 +218,16 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
 
     // 网络库
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")
+
+    // HTML 解析（解析 HTML 模块 / vflow.data.parse_html）
+    // HTML parsing (the Parse HTML module / vflow.data.parse_html)
+    implementation("org.jsoup:jsoup:1.23.1")
 
     // Web 服务器
     implementation("org.nanohttpd:nanohttpd-webserver:2.3.1")

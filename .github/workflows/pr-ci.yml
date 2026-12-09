@@ -38,4 +38,4 @@ jobs:
       - name: Build debug APK without release signing
         run: |
           rm -f vFlow.jks signing.properties debug-signing.properties
-          ./gradlew --stacktrace :app:assembleDebug
+          ./gradlew --stacktrace :app:testDebugUnitTest :app:assembleDebug

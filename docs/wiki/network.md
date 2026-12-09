@@ -9,6 +9,14 @@
 - **HTTP请求**：发送GET、POST等HTTP请求
 - **AI对话**：调用OpenAI/DeepSeek等大模型API
 
+## 工作流模块 vflow.network.webview
+
+工作流的「打开网页 (WebView)」先发送配置的 GET 或 POST 请求，并由 HTTP 中继跟随初始跳转。301、302 和 303 将后续请求切换为 GET。307 和 308 保留当前方法与请求体，跨源跳转也遵循此规则。一旦离开初始来源，工作流提供的凭据头和 Cookie 在本链余下的所有跳转中都被移除。浏览器 Cookie 仍按目标网址的 Cookie 作用域发送。
+
+初始跳转完成后，WebView 在最终网址渲染中继已经获取的响应，相对链接与页面来源以最终网址为准。`status_code` 是最终中继响应的真实状态码。初始链的中间 3xx 和 `Location` 属于中继过程，页面和工作流只收到最终响应。304 和无有效目标的跳转会导致执行失败。后续页面导航由 WebView 处理，工作流仅在确认的文档仍是初始中继交付的文档时输出中继状态和请求/响应头。
+
+`cookies` 保留 Cookie 名称与可用属性，所有值均为 `[redacted]`，包括 HttpOnly Cookie。`request_headers` 和 `response_headers` 会屏蔽 Cookie 及使用 Authorization、Auth、Key、Token、Secret 等名称的凭据头（例如 `X-Access-Key` 和 `X-Forwarded-Authorization`）。`Set-Cookie` 和 `Set-Cookie2` 从响应输出中移除。`final_url` 返回文档地址并保留查询参数，工作流进度和网络错误中的网址会移除查询参数、片段和用户信息。
+
 ## API列表
 
 ### vflow.network.get_ip_address
