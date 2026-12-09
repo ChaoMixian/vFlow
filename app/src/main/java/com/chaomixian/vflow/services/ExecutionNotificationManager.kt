@@ -35,6 +35,7 @@ object ExecutionNotificationManager {
 
     private lateinit var notificationManager: NotificationManager
     private lateinit var appContext: Context
+    private var notificationOwner: String? = null
 
     /**
      * 初始化管理器。应在应用启动时调用。
@@ -67,8 +68,19 @@ object ExecutionNotificationManager {
      * @param state 通知的当前状态 (Running, Completed, Cancelled)。
      */
     fun updateState(workflow: Workflow, state: ExecutionNotificationState) {
+        updateState(workflow, state, null)
+    }
+
+    @Synchronized
+    internal fun updateState(workflow: Workflow, state: ExecutionNotificationState, instanceId: String?) {
         val prefs = appContext.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("progressNotificationEnabled", true)) {
+            return
+        }
+        // An older execution's terminal update must not replace the displayed run.
+        if (instanceId != null && state !is ExecutionNotificationState.Running &&
+            notificationOwner != null && notificationOwner != instanceId
+        ) {
             return
         }
 
@@ -79,6 +91,7 @@ object ExecutionNotificationManager {
         } else {
             buildLegacyNotification(workflow, state)
         }
+        notificationOwner = instanceId
     }
 
     /**
@@ -185,7 +198,14 @@ object ExecutionNotificationManager {
     /**
      * 移除通知。
      */
+    @Synchronized
     fun cancelNotification() {
         notificationManager.cancel(NOTIFICATION_ID)
+        notificationOwner = null
+    }
+
+    @Synchronized
+    internal fun cancelNotification(instanceId: String) {
+        if (notificationOwner == instanceId) cancelNotification()
     }
 }
