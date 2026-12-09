@@ -120,8 +120,8 @@ internal class ShellProcessRunner(
 
 private const val SHELL_TIMEOUT_SECONDS = 60L
 
-internal fun androidShellProcessRunner(maxOutputBytes: Int) = ShellProcessRunner(
-    maxOutputBytes = maxOutputBytes,
+internal fun androidShellProcessRunner() = ShellProcessRunner(
+    maxOutputBytes = 4 * 1024 * 1024,
     terminationGraceMillis = 3_000
 )
 

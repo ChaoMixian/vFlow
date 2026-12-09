@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class ShellProcessRunnerTest {
-    private val runner = ShellProcessRunner(timeoutMillis = 2_000, maxOutputBytes = 384 * 1024)
+    private val runner = androidShellProcessRunner()
 
     @Test
     fun drainsBothPipesWhenTheProducerCannotCloseEitherPipeUntilBothHaveBeenWritten() {
@@ -178,7 +178,7 @@ class ShellProcessRunnerTest {
 
     @Test
     fun carriesBase64FileContentAndLargeFileDigestWithoutChangingTheText() {
-        val binary = ByteArray(192 * 1024) { (it * 17).toByte() }
+        val binary = ByteArray(2 * 1024 * 1024) { (it * 17).toByte() }
         val encoder = Base64.getMimeEncoder(76, byteArrayOf('\n'.code.toByte()))
         val base64 = encoder.encodeToString(binary)
         val digest = MessageDigest.getInstance("SHA-256").digest(binary).joinToString("") { "%02x".format(it) }
@@ -196,6 +196,25 @@ class ShellProcessRunnerTest {
         assertTrue(binary.contentEquals(Base64.getMimeDecoder().decode(result.asShizukuResult().output)))
         assertEquals("$digest  large-file\n", result.stderr)
         assertNull(result.failure)
+    }
+
+    @Test
+    fun reportsOutputAboveTheSharedLimitAndRetainsItsPrefix() {
+        val process = PipedProcess()
+        val prefix = "a".repeat(4 * 1024 * 1024)
+        thread(isDaemon = true) {
+            process.stdout.write(prefix.toByteArray())
+            process.stdout.write('b'.code)
+            process.finish(7)
+        }
+
+        val result = runner.run({ process })
+        val shizuku = result.asShizukuResult()
+
+        assertEquals(prefix, result.stdout)
+        assertEquals(7, shizuku.exitCode)
+        assertFalse(shizuku.success)
+        assertEquals("Error: Shell output exceeded 4194304 bytes\nstdout:\n$prefix", shizuku.output)
     }
 
     private class PipedProcess : Process() {

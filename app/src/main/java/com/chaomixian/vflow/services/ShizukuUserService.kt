@@ -34,8 +34,9 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
         private const val RESULT_EXIT_CODE = "exitCode"
         private const val RESULT_SUCCESS = "success"
         private const val SHELL_PACKAGE_NAME = "com.android.shell"
-        // Binder's shared transaction buffer must also fit the UTF-16 reply and Bundle metadata.
-        private val shellRunner = androidShellProcessRunner(maxOutputBytes = 384 * 1024)
+        // Legacy transactions still return the output as a String inside the Binder reply.
+        private const val LEGACY_REPLY_MAX_CHARS = 384 * 1024
+        private val shellRunner = androidShellProcessRunner()
     }
 
     init {
@@ -53,16 +54,28 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
     }
 
     override fun exec(command: String?): String {
-        return execWithStructuredResult(command).output
+        return execForLegacyReply(command).output
     }
 
     override fun execWithResult(command: String?): Bundle {
-        val result = execWithStructuredResult(command)
+        val result = execForLegacyReply(command)
         return Bundle().apply {
             putString(RESULT_OUTPUT, result.output)
             putInt(RESULT_EXIT_CODE, result.exitCode)
             putBoolean(RESULT_SUCCESS, result.success)
         }
+    }
+
+    override fun execWithLargeResult(command: String?): ShizukuShellResult =
+        ShizukuShellResult(execWithStructuredResult(command))
+
+    private fun execForLegacyReply(command: String?): ShellManager.ShellCommandResult {
+        val result = execWithStructuredResult(command)
+        if (result.output.length <= LEGACY_REPLY_MAX_CHARS) return result
+        return result.copy(
+            output = "Error: Shell output exceeded the legacy Binder reply limit",
+            success = false
+        )
     }
 
     private fun execWithStructuredResult(command: String?): ShellManager.ShellCommandResult {

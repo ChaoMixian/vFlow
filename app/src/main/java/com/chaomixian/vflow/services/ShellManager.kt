@@ -34,7 +34,7 @@ object ShellManager {
     private val rootShellCommand = supervisedShellCommand("sh").joinToString(" ") { shellQuote(it) }
     private val ROOT_SHELL_COMMANDS = arrayOf("su", "-mm", "-c", rootShellCommand)
     private val ROOT_SHELL_FALLBACK_COMMANDS = arrayOf("su", "-c", rootShellCommand)
-    private val rootRunner = androidShellProcessRunner(maxOutputBytes = 4 * 1024 * 1024)
+    private val rootRunner = androidShellProcessRunner()
 
     /**
      * Shell 执行模式
@@ -402,12 +402,7 @@ object ShellManager {
             )
         }
         return try {
-            val result = service.execWithResult(command)
-            ShellCommandResult(
-                output = result.getString("output").orEmpty(),
-                exitCode = result.getInt("exitCode", -1),
-                success = result.getBoolean("success", false)
-            )
+            service.execWithLargeResult(command).result
         } catch (e: CancellationException) {
             // 捕获协程取消异常。
             DebugLogger.d(TAG, "Shizuku command execution was cancelled as expected.")
@@ -737,7 +732,7 @@ object ShellManager {
                 val userServiceArgs = Shizuku.UserServiceArgs(ComponentName(context, ShizukuUserService::class.java))
                     .daemon(false)
                     .processNameSuffix(":vflow_shizuku")
-                    .version(2)
+                    .version(3)
 
                 val connection = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {

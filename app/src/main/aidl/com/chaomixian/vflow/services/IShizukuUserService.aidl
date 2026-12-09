@@ -3,6 +3,7 @@ package com.chaomixian.vflow.services;
 
 import android.os.Bundle;
 import android.view.Surface;
+import com.chaomixian.vflow.services.ShizukuShellResult;
 
 /**
  * 定义了 Shizuku Shell 服务的接口。
@@ -24,6 +25,11 @@ interface IShizukuUserService {
      * 执行 shell 命令并返回结构化结果。
      */
     Bundle execWithResult(String command) = 7;
+
+    /**
+     * 执行 shell 命令，大输出通过共享内存返回。
+     */
+    ShizukuShellResult execWithLargeResult(String command) = 8;
 
     /**
      * 退出服务。
