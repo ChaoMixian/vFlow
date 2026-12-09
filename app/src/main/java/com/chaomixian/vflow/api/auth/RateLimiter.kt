@@ -2,15 +2,16 @@ package com.chaomixian.vflow.api.auth
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
 /**
  * Rate Limiter - 限制API请求频率
  */
-class RateLimiter {
+class RateLimiter(private val currentTimeMillis: () -> Long = System::currentTimeMillis) {
 
-    private val clientRequests = ConcurrentHashMap<String, RequestHistory>()
+    private data class BucketKey(val clientId: String, val type: RequestType)
+
+    private val clientRequests = mutableMapOf<BucketKey, RequestHistory>()
     private val mutex = Mutex()
 
     companion object {
@@ -65,10 +66,10 @@ class RateLimiter {
         type: RequestType
     ): RateLimitResult {
         return mutex.withLock {
-            val now = System.currentTimeMillis()
-            val (limit, windowSize) = getLimitForType(type)
+            val now = currentTimeMillis()
 
-            val history = clientRequests.getOrPut(clientId) {
+            val history = clientRequests.getOrPut(BucketKey(clientId, type)) {
+                val (limit, windowSize) = getLimitForType(type)
                 RequestHistory(
                     count = 0,
                     windowStart = now,
@@ -106,11 +107,11 @@ class RateLimiter {
     }
 
     /**
-     * 重置客户端限制
+     * 重置客户端指定请求类型的限制
      */
-    suspend fun reset(clientId: String) {
+    suspend fun reset(clientId: String, type: RequestType) {
         mutex.withLock {
-            clientRequests.remove(clientId)
+            clientRequests.remove(BucketKey(clientId, type))
         }
     }
 
@@ -119,9 +120,8 @@ class RateLimiter {
      */
     suspend fun cleanup() {
         mutex.withLock {
-            val now = System.currentTimeMillis()
-            val expiredKeys = clientRequests.filterValues { now > it.resetAt }.keys
-            expiredKeys.forEach { clientRequests.remove(it) }
+            val now = currentTimeMillis()
+            clientRequests.values.removeAll { now > it.resetAt }
         }
     }
 
