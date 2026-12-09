@@ -31,8 +31,10 @@ object ShellManager {
     private const val BIND_TIMEOUT_MS = 3000L
     private const val MAX_RETRY_COUNT = 3
     private const val DEPLOY_SUCCESS_MARKER = "__VFLOW_DEPLOY_OK__"
-    private val ROOT_SHELL_COMMANDS = arrayOf("su", "-mm", "-c", "sh")
-    private val ROOT_SHELL_FALLBACK_COMMANDS = arrayOf("su", "-c", "sh")
+    private val rootShellCommand = supervisedShellCommand("sh").joinToString(" ") { shellQuote(it) }
+    private val ROOT_SHELL_COMMANDS = arrayOf("su", "-mm", "-c", rootShellCommand)
+    private val ROOT_SHELL_FALLBACK_COMMANDS = arrayOf("su", "-c", rootShellCommand)
+    private val rootRunner = androidShellProcessRunner(maxOutputBytes = 4 * 1024 * 1024)
 
     /**
      * Shell 执行模式
@@ -123,12 +125,8 @@ object ShellManager {
      */
     fun isRootAvailable(): Boolean {
         return try {
-            val process = createRootShellProcess()
-            val os = DataOutputStream(process.outputStream)
-            os.writeBytes("exit\n")
-            os.flush()
-            val exitCode = process.waitFor()
-            exitCode == 0
+            val result = runRootShell("exit\n")
+            result.exitCode == 0 && result.failure == null
         } catch (e: Exception) {
             false
         }
@@ -321,36 +319,7 @@ object ShellManager {
      */
     private fun executeRootCommand(command: String): ShellCommandResult {
         return try {
-            val process = createRootShellProcess()
-            val os = DataOutputStream(process.outputStream)
-
-            // 写入命令和退出指令
-            os.writeBytes("$command\n")
-            os.writeBytes("exit\n")
-            os.flush()
-
-            // 读取输出
-            // use 块会自动关闭流
-            val stdout = process.inputStream.bufferedReader().use { it.readText() }
-            val stderr = process.errorStream.bufferedReader().use { it.readText() }
-
-            val exitCode = process.waitFor()
-
-            if (exitCode == 0) {
-                ShellCommandResult(
-                    output = if (stdout.isNotEmpty()) stdout.trim() else "Success",
-                    exitCode = exitCode,
-                    success = true
-                )
-            } else {
-                // 优先返回 stderr，如果没有则返回 stdout，最后返回错误码
-                val msg = if (stderr.isNotBlank()) stderr else if (stdout.isNotBlank()) stdout else "Exit code $exitCode"
-                ShellCommandResult(
-                    output = "Error: ${msg.trim()}",
-                    exitCode = exitCode,
-                    success = false
-                )
-            }
+            runRootShell("$command\nexit\n").asRootResult()
         } catch (e: Exception) {
             DebugLogger.e(TAG, "Root execution failed", e)
             ShellCommandResult(
@@ -360,6 +329,13 @@ object ShellManager {
             )
         }
     }
+
+    private fun runRootShell(script: String): ShellProcessResult =
+        rootRunner.run(::createRootShellProcess) { stdin ->
+            val output = DataOutputStream(stdin)
+            output.writeBytes(script)
+            output.flush()
+        }
 
     private fun createRootShellProcess(): Process {
         return try {
@@ -761,7 +737,7 @@ object ShellManager {
                 val userServiceArgs = Shizuku.UserServiceArgs(ComponentName(context, ShizukuUserService::class.java))
                     .daemon(false)
                     .processNameSuffix(":vflow_shizuku")
-                    .version(1)
+                    .version(2)
 
                 val connection = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
