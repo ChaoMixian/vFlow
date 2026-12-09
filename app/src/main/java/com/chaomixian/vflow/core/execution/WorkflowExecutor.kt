@@ -155,8 +155,16 @@ object WorkflowExecutor {
      * @param context Android 上下文。
      * @param triggerData (可选) 触发器传入的外部数据。
      */
-    @Synchronized
     fun execute(
+        workflow: Workflow,
+        context: Context,
+        triggerData: Parcelable? = null,
+        triggerStepId: String? = null
+    ): String = executeInScope(executorScope, workflow, context, triggerData, triggerStepId)
+
+    @Synchronized
+    internal fun executeInScope(
+        scope: CoroutineScope,
         workflow: Workflow,
         context: Context,
         triggerData: Parcelable? = null,
@@ -201,7 +209,7 @@ object WorkflowExecutor {
         }
 
         val executionInstanceId = "${workflow.id}_${UUID.randomUUID()}"
-        val job = executorScope.launch {
+        val job = scope.launch {
             // 将本次执行的日志注入当前协程及其子协程的上下文
             withContext(currentExecutionLog.asContextElement(value = liveLog)) {
                 if (liveLog == null) {
