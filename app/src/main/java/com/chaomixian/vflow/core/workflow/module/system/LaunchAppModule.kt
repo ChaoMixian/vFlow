@@ -87,8 +87,7 @@ class LaunchAppModule : BaseModule() {
 
     // 动态声明权限：根据是否使用 Shell 命令来决定权限
     override fun getRequiredPermissions(step: ActionStep?): List<Permission> {
-        val useAdb = step?.parameters?.get("useAdb") as? Boolean ?: false
-        return if (useAdb) {
+        return if (usesShellLaunch(step)) {
             ShellManager.getRequiredPermissions(LogManager.applicationContext)
         } else {
             emptyList()
@@ -251,15 +250,17 @@ class LaunchAppModule : BaseModule() {
 
         if (targetUserId != AppUserSupport.getCurrentUserId()) {
             val userHandle = AppUserSupport.findUserHandle(appContext, targetUserId)
-            return if (userHandle != null) {
-                launchWithLauncherApps(packageName, activityName, targetUserId, onProgress)
-            } else if (AppUserSupport.isShellAvailable(appContext)) {
-                launchWithShell(packageName, activityName, targetUserId, onProgress)
-            } else {
-                ExecutionResult.Failure(
-                    appContext.getString(R.string.error_vflow_system_launch_app_launch_failed),
-                    "该用户不是系统可见 profile，需启用 Shizuku 或 Root 才能启动"
-                )
+            val shellAvailable = userHandle == null && AppUserSupport.isShellAvailable(appContext)
+            return when (resolveCrossUserLaunchRoute(userHandle != null, shellAvailable)) {
+                CrossUserLaunchRoute.LAUNCHER_APPS ->
+                    launchWithLauncherApps(packageName, activityName, targetUserId, onProgress)
+                CrossUserLaunchRoute.SHELL ->
+                    launchWithShell(packageName, activityName, targetUserId, onProgress)
+                CrossUserLaunchRoute.UNAVAILABLE ->
+                    ExecutionResult.Failure(
+                        appContext.getString(R.string.error_vflow_system_launch_app_launch_failed),
+                        "该用户不是系统可见 profile，需启用 Shizuku 或 Root 才能启动"
+                    )
             }
         }
 
@@ -345,4 +346,23 @@ class LaunchAppModule : BaseModule() {
             )
         }
     }
+}
+
+internal fun usesShellLaunch(step: ActionStep?): Boolean {
+    return step?.parameters?.get("useAdb") as? Boolean ?: false
+}
+
+internal enum class CrossUserLaunchRoute {
+    LAUNCHER_APPS,
+    SHELL,
+    UNAVAILABLE
+}
+
+internal fun resolveCrossUserLaunchRoute(
+    hasUserHandle: Boolean,
+    shellAvailable: Boolean
+): CrossUserLaunchRoute = when {
+    hasUserHandle -> CrossUserLaunchRoute.LAUNCHER_APPS
+    shellAvailable -> CrossUserLaunchRoute.SHELL
+    else -> CrossUserLaunchRoute.UNAVAILABLE
 }

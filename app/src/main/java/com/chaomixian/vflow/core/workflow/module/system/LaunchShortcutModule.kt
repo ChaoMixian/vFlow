@@ -32,6 +32,14 @@ class LaunchShortcutModule : BaseModule() {
         private const val MODE_CORE = "core"
         private const val MODE_CORE_ROOT = "core_root"
         private val MODE_OPTIONS = listOf(MODE_AUTO, MODE_SHIZUKU, MODE_ROOT, MODE_CORE, MODE_CORE_ROOT)
+
+        internal fun explicitPermissionForMode(mode: String?): Permission? = when (mode) {
+            MODE_ROOT -> PermissionManager.ROOT
+            MODE_SHIZUKU -> PermissionManager.SHIZUKU
+            MODE_CORE -> PermissionManager.CORE
+            MODE_CORE_ROOT -> PermissionManager.CORE_ROOT
+            else -> null
+        }
     }
 
     override val id = "vflow.system.launch_shortcut"
@@ -61,13 +69,8 @@ class LaunchShortcutModule : BaseModule() {
 
     override fun getRequiredPermissions(step: ActionStep?): List<Permission> {
         val mode = step?.parameters?.get("mode") as? String ?: MODE_AUTO
-        return when (mode) {
-            MODE_ROOT -> listOf(PermissionManager.ROOT)
-            MODE_SHIZUKU -> listOf(PermissionManager.SHIZUKU)
-            MODE_CORE -> listOf(PermissionManager.CORE)
-            MODE_CORE_ROOT -> listOf(PermissionManager.CORE_ROOT)
-            else -> ShellManager.getRequiredPermissions(LogManager.applicationContext)
-        }
+        return explicitPermissionForMode(mode)?.let { listOf(it) }
+            ?: ShellManager.getRequiredPermissions(LogManager.applicationContext)
     }
 
     override fun getInputs(): List<InputDefinition> = listOf(

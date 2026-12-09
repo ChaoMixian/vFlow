@@ -4,6 +4,7 @@ import com.chaomixian.vflow.core.types.basic.VBoolean
 import com.chaomixian.vflow.core.types.basic.VNull
 import com.chaomixian.vflow.core.types.basic.VNumber
 import com.chaomixian.vflow.core.types.basic.VString
+import com.chaomixian.vflow.core.workflow.model.ActionStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,5 +54,39 @@ class InvokeModuleTest {
         val result = coerceIntentExtraValue(VNull)
 
         assertNull(result)
+    }
+
+    @Test
+    fun `uri invoke launches through app intent without shell privileges`() {
+        val module = InvokeModule()
+        val step = ActionStep(
+            moduleId = module.id,
+            parameters = mapOf(
+                "mode" to "uri",
+                "uri" to "https://example.com"
+            )
+        )
+
+        assertTrue(module.getRequiredPermissions(step).isEmpty())
+    }
+
+    @Test
+    fun `every invoke mode stays on app uid without shell privileges`() {
+        val module = InvokeModule()
+
+        listOf("uri", "activity", "broadcast", "service").forEach { mode ->
+            val step = ActionStep(
+                moduleId = module.id,
+                parameters = mapOf("mode" to mode)
+            )
+            assertTrue("mode=$mode", module.getRequiredPermissions(step).isEmpty())
+        }
+    }
+
+    @Test
+    fun `invoke without step still declares no shell privileges`() {
+        val module = InvokeModule()
+
+        assertTrue(module.getRequiredPermissions(null).isEmpty())
     }
 }
