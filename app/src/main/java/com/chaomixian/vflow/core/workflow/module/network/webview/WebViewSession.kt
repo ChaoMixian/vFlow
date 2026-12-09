@@ -108,6 +108,7 @@ class WebViewSession(
     private var jsRuns = 0
     private var jsErrorText = ""
     private var collecting = false
+    @Volatile private var pageFinished = false
     private var activity: WebViewConfirmationActivity? = null
     private var activityReady = false
     private val cleaned = AtomicBoolean(false)
@@ -145,12 +146,27 @@ class WebViewSession(
      *  The confirm button was pressed on the confirmation screen (main
      *  thread). */
     fun confirmFromUi() {
-        if (finished.get() || collecting) return
+        if (finished.get() || collecting || !canConfirm()) return
         if (webView == null) {
             fail(SessionFailure.INTERNAL, "WebView is not attached")
             return
         }
         startCompletion()
+    }
+
+    /**
+     * 只有最终主框架页面加载完成、初始中继链结束且未在收集结果时才允许
+     * 确认（主线程读取；状态均为无锁/短暂锁快照）。
+     *
+     * Confirmation is allowed only after the final main-frame page finished,
+     * the initial relay chain ended and collection has not started (read on
+     * the main thread; state reads are lock-free or short lock snapshots).
+     */
+    fun canConfirm(): Boolean {
+        if (finished.get() || collecting || !pageFinished) return false
+        val view = webView ?: return false
+        val chainActive = relay?.isChainActive() ?: false
+        return !chainActive && WebViewUrlPolicy.isAllowedNavigation(view.url)
     }
 
     /** 确认界面被销毁（主线程）。
@@ -231,6 +247,17 @@ class WebViewSession(
             useWideViewPort = true
             supportZoom()
             setSupportMultipleWindows(false)
+            // 明确关闭文件/内容访问：http(s) 页面不得读取本地文件或
+            // ContentProvider，也不得借此绕过同源策略。
+            // Explicitly disable file/content access: http(s) pages must not
+            // read local files or ContentProviders, nor use them to bypass
+            // the same-origin policy.
+            allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
         }
         runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(view, true) }
         view.webViewClient = RelayWebViewClient()
@@ -267,7 +294,7 @@ class WebViewSession(
      */
     private inner class TitleChromeClient : android.webkit.WebChromeClient() {
         override fun onReceivedTitle(view: WebView, title: String?) {
-            activity?.onPageTitleReceived(title, view.url)
+            activity?.onPageStateChanged(view.url, title, canConfirm())
         }
     }
 
@@ -291,20 +318,56 @@ class WebViewSession(
                     is MainFrameRelay.RelayDecision.Respond -> decision.toWebResourceResponse()
                 }
             } catch (e: RelayHopException) {
-                postFailure(SessionFailure.NETWORK, e.message)
+                postFailure(
+                    SessionFailure.NETWORK,
+                    "network error at ${WebViewUrlPolicy.sanitizeForLog(e.requestedUrl)}"
+                )
+                errorResponse()
+            } catch (e: RelayPolicyException) {
+                postFailure(
+                    SessionFailure.NETWORK,
+                    "${e.reason} (${WebViewUrlPolicy.sanitizeForLog(e.requestedUrl)})"
+                )
                 errorResponse()
             }
         }
 
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean {
+            val url = request.url.toString()
+            if (!WebViewUrlPolicy.isAllowedNavigation(url)) {
+                postFailure(
+                    SessionFailure.NETWORK,
+                    "navigation blocked: only http/https is allowed " +
+                        "(${WebViewUrlPolicy.sanitizeForLog(url)})"
+                )
+                return true
+            }
+            return false
+        }
+
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             if (url == "about:blank") return
+            pageFinished = false
             cancelSettleTimer()
+            activity?.onPageStateChanged(view.url, view.title, canConfirm())
         }
 
         override fun onPageFinished(view: WebView, url: String) {
             if (url == "about:blank") return
             relay?.notifyPageFinished()
-            runCustomJsAndSettle(view, url)
+            pageFinished = true
+            activity?.onPageStateChanged(view.url, view.title, canConfirm())
+            // 3xx 中继的中间页不执行用户 JS，也不启动确认/稳定计时；
+            // 只有最终非重定向页面才进入完成流程。
+            // User JS is not executed on relayed 3xx intermediate pages and
+            // neither confirmation nor the settle timer starts there; only
+            // the final non-redirect page enters the completion flow.
+            if (relay?.isChainActive() != true) {
+                runCustomJsAndSettle(view, url)
+            }
         }
 
         override fun onReceivedError(
@@ -320,10 +383,17 @@ class WebViewSession(
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-            // 自动化流程显式选择了目标站点；如同用户同意后的浏览器一样继续。
-            // The automated flow explicitly selected the target site;
-            // proceed like a browser after explicit user consent.
-            handler.proceed()
+            // 默认拒绝无效证书并让会话失败。自动化流程不能静默关闭 TLS
+            // 校验：WebView 的后续导航、子资源与 XHR 都会受影响。
+            // Reject invalid certificates by default and fail the session.
+            // Automated flows must not silently disable TLS validation:
+            // subsequent WebView navigation, subresources and XHR would all
+            // be affected.
+            handler.cancel()
+            postFailure(
+                SessionFailure.NETWORK,
+                "TLS certificate error at ${WebViewUrlPolicy.sanitizeForLog(error.url)}"
+            )
         }
     }
 

@@ -1253,6 +1253,7 @@
     <string name="output_vflow_data_parse_html_all_elements_name">All Matched Elements</string>
     <string name="output_vflow_data_parse_html_scalar_value_name">Scalar Result</string>
     <string name="output_vflow_data_parse_html_match_count_name">Match Count</string>
+    <string name="output_vflow_data_parse_html_truncated_name">Result Truncated</string>
     <string name="error_vflow_data_parse_html_param_error">Parameter Error</string>
     <string name="error_vflow_data_parse_html_empty">HTML text cannot be empty</string>
     <string name="error_vflow_data_parse_html_xpath_empty">XPath cannot be empty</string>
@@ -1334,6 +1335,8 @@
     <string name="msg_vflow_network_webview_loading" formatted="false">Opening %s …</string>
     <string name="msg_vflow_network_webview_waiting_confirm">Waiting for the user to confirm the page…</string>
     <string name="webview_confirmation_check">Confirm</string>
+    <string name="webview_confirmation_insecure_warning">Not secure: this page is loaded over HTTP and may be tampered with or intercepted.</string>
+    <string name="webview_confirmation_not_ready">The page is not ready yet. Please wait before confirming.</string>
 
     <!-- vflow.network.bark_push -->
     <string name="module_vflow_network_bark_push_name">Bark Push</string>

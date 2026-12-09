@@ -126,6 +126,12 @@ class ParseHtmlModule : BaseModule() {
             name = "匹配数量",
             typeName = VTypeRegistry.NUMBER.id,
             nameStringRes = R.string.output_vflow_data_parse_html_match_count_name
+        ),
+        OutputDefinition(
+            id = "truncated",
+            name = "结果已截断",
+            typeName = VTypeRegistry.BOOLEAN.id,
+            nameStringRes = R.string.output_vflow_data_parse_html_truncated_name
         )
     )
 
@@ -187,7 +193,8 @@ class ParseHtmlModule : BaseModule() {
                     "first_element" to evaluation.firstElement,
                     "all_elements" to evaluation.elements,
                     "scalar_value" to evaluation.scalarValue,
-                    "match_count" to evaluation.matchCount.toLong()
+                    "match_count" to evaluation.matchCount.toLong(),
+                    "truncated" to evaluation.truncated
                 )
             )
         } catch (e: XPathExpressionException) {

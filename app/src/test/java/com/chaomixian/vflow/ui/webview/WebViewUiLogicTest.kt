@@ -1,47 +1,52 @@
 // 文件: test/java/com/chaomixian/vflow/ui/webview/WebViewUiLogicTest.kt
-// 描述: 确认界面标题规则的纯逻辑单元测试。
+// 描述: 确认界面展示规则的纯逻辑单元测试。
 //
 // File: test/java/com/chaomixian/vflow/ui/webview/WebViewUiLogicTest.kt
-// Description: Pure-logic unit tests for the confirmation screen's title
-//      rules.
+// Description: Pure-logic unit tests for the confirmation screen's
+//      presentation rules.
 
 package com.chaomixian.vflow.ui.webview
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebViewUiLogicTest {
 
     @Test
-    fun `page title wins when present`() {
-        assertEquals("My Page", WebViewUiLogic.resolveToolbarTitle("My Page", "https://example.com"))
-        assertEquals("spaced", WebViewUiLogic.resolveToolbarTitle("  spaced  ", null))
+    fun `title always shows the real url not the page title`() {
+        assertEquals("https://example.com/a", WebViewUiLogic.displayUrl("https://example.com/a"))
+        assertEquals("", WebViewUiLogic.displayUrl(null))
     }
 
     @Test
-    fun `blank title falls back to the url domain`() {
-        assertEquals("example.com", WebViewUiLogic.resolveToolbarTitle("", "https://example.com/a?b=1"))
-        assertEquals("example.com", WebViewUiLogic.resolveToolbarTitle(null, "http://example.com/"))
-        assertEquals("example.com", WebViewUiLogic.resolveToolbarTitle("   ", "https://example.com"))
+    fun `userinfo and fragments are removed from the displayed url`() {
+        val url = "https://user:" + "pw" + "@example.com:8443/a?b=1#frag"
+        assertEquals(
+            "https://example.com:8443/a?b=1",
+            WebViewUiLogic.displayUrl(url)
+        )
     }
 
     @Test
-    fun `userinfo and ports are excluded from the domain`() {
-        assertEquals("example.com", WebViewUiLogic.extractHost("https://user:pass@example.com:8443/x"))
-        assertEquals("sub.example.com", WebViewUiLogic.extractHost("http://sub.example.com/a"))
-        assertNull(WebViewUiLogic.extractHost("about:blank"))
-        assertNull(WebViewUiLogic.extractHost("not a url"))
+    fun `page title is only a bounded subtitle`() {
+        assertEquals("My Page", WebViewUiLogic.pageSubtitle("  My Page  "))
+        assertEquals("", WebViewUiLogic.pageSubtitle(null))
+        assertEquals(81, WebViewUiLogic.pageSubtitle("x".repeat(200)).length)
     }
 
     @Test
-    fun `urls without a host fall back to the raw url`() {
-        assertEquals("about:blank", WebViewUiLogic.resolveToolbarTitle("", "about:blank"))
+    fun `https detection drives the insecure warning`() {
+        assertFalse(WebViewUiLogic.isHttps("http://example.com"))
+        assertTrue(WebViewUiLogic.isHttps("https://example.com"))
+        assertFalse(WebViewUiLogic.isHttps("file:///data/local/tmp/x"))
     }
 
     @Test
-    fun `nothing available yields an empty title`() {
-        assertEquals("", WebViewUiLogic.resolveToolbarTitle(null, null))
-        assertEquals("", WebViewUiLogic.resolveToolbarTitle("", ""))
+    fun `confirmation requires a finished page and an inactive relay chain`() {
+        assertFalse(WebViewUiLogic.canConfirm(pageFinished = false, relayChainActive = false))
+        assertFalse(WebViewUiLogic.canConfirm(pageFinished = true, relayChainActive = true))
+        assertTrue(WebViewUiLogic.canConfirm(pageFinished = true, relayChainActive = false))
     }
 }

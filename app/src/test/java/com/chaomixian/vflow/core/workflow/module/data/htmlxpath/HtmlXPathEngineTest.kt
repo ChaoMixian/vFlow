@@ -293,6 +293,47 @@ class HtmlXPathEngineTest {
     }
 
     @Test
+    fun `all elements are capped by max matches and flag truncation`() {
+        val large = "<body>" + (1..1_500).joinToString("") { "<p>row$it</p>" } + "</body>"
+        val result = HtmlXPathEngine.evaluate(large, "//p", maxMatches = 1_000)
+        assertEquals(1_500, result.matchCount)
+        assertEquals(1_000, result.elements.size)
+        assertEquals(1_000, result.values.size)
+        assertTrue(result.truncated)
+    }
+
+    @Test
+    fun `element html is truncated to the total byte budget`() {
+        val nested = "<body><div>" + "x".repeat(10_000) + "</div></body>"
+        val result = HtmlXPathEngine.evaluate(
+            nested,
+            "//div",
+            maxMatches = 1_000,
+            maxTotalBytes = 1_000,
+            maxElementHtmlBytes = 10_000
+        )
+        assertTrue(result.truncated)
+        val html = result.elements.single()["html"] as String
+        assertTrue(html.toByteArray(Charsets.UTF_8).size <= 1_000)
+        assertTrue(html.length < 10_000)
+    }
+
+    @Test
+    fun `parallel evaluations are safe`() {
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val futures = (1..32).map {
+                executor.submit<Int> {
+                    eval("//li").matchCount
+                }
+            }
+            assertTrue(futures.all { it.get(5, java.util.concurrent.TimeUnit.SECONDS) == 3 })
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `errors are classified like the xml parse module`() {
         assertTrue(
             HtmlXPathEngine.classifyError(javax.xml.xpath.XPathExpressionException("bad"))

@@ -190,21 +190,35 @@ object JsScripts {
      * `return` value (the `window.__vflowWebViewReturnValue` bridge), the
      * evaluation falls back to that return value.
      */
-    fun buildReturnVariableScript(variableName: String): String =
-        "(function(){\n" +
+    fun buildReturnVariableScript(variableName: String): String {
+        val segments = variableName.split('.')
+        val root = segments.first()
+        val checks = StringBuilder()
+        // 逐级检查：`typeof a.b.c` 在 a.b 不存在时会抛 TypeError，
+        // 因此每级都先检查父对象是否已定义。
+        // Check level by level: `typeof a.b.c` throws a TypeError when a.b
+        // is missing, so each level first verifies its parent exists.
+        checks.append("    if (typeof $root === 'undefined') {\n")
+        checks.append("      var __vflowBridgeValue = window.__vflowWebViewReturnValue;\n")
+        checks.append("      if (typeof __vflowBridgeValue !== 'undefined') {\n")
+        checks.append("        return { v: 'ok', value: __vflowBridgeValue, via: 'return' };\n")
+        checks.append("      }\n")
+        checks.append("      return { v: 'missing' };\n")
+        checks.append("    }\n")
+        var path = root
+        for (segment in segments.drop(1)) {
+            path = "$path.$segment"
+            checks.append("    if (typeof $path === 'undefined') return { v: 'missing' };\n")
+        }
+        return "(function(){\n" +
             "  try {\n" +
-            "    if (typeof $variableName === 'undefined') {\n" +
-            "      var __vflowBridgeValue = window.__vflowWebViewReturnValue;\n" +
-            "      if (typeof __vflowBridgeValue !== 'undefined') {\n" +
-            "        return { v: 'ok', value: __vflowBridgeValue, via: 'return' };\n" +
-            "      }\n" +
-            "      return { v: 'missing' };\n" +
-            "    }\n" +
+            checks +
             "    return { v: 'ok', value: $variableName };\n" +
             "  } catch (e) {\n" +
             "    return { v: 'error', error: String(e) };\n" +
             "  }\n" +
             "})()"
+    }
 
     /**
      * 返回当前文档序列化结果（doctype + outer HTML）的脚本。

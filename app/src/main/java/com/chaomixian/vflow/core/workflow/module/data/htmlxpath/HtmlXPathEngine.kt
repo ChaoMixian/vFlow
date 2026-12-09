@@ -55,7 +55,9 @@ import javax.xml.xpath.XPathFactory
  */
 object HtmlXPathEngine {
 
-    private val xpathFactory = XPathFactory.newInstance()
+    const val DEFAULT_MAX_MATCHES = 1_000
+    const val DEFAULT_MAX_TOTAL_BYTES = 4_000_000
+    const val DEFAULT_MAX_ELEMENT_HTML_BYTES = 256_000
 
     /**
      * 一次成功求值的结果。
@@ -78,7 +80,11 @@ object HtmlXPathEngine {
         /** 匹配节点数（标量结果为 1，无匹配为 0）。
          *  Number of matched nodes (1 for a scalar result, 0 for no
          *  match). */
-        val matchCount: Int
+        val matchCount: Int,
+        /** 结果因匹配数/字节预算被截断时为 true。
+         *  True when the result was truncated by the match-count or byte
+         *  budget. */
+        val truncated: Boolean = false
     ) {
         val firstValue: String? get() = values.firstOrNull()
         val firstElement: Map<String, Any?>? get() = elements.firstOrNull()
@@ -87,7 +93,13 @@ object HtmlXPathEngine {
     /** 对 [html] 求值 [xpathExpression]。输入无效时抛出异常。
      *  Evaluates [xpathExpression] against [html]. Throws on invalid
      *  input. */
-    fun evaluate(html: String, xpathExpression: String): Evaluation {
+    fun evaluate(
+        html: String,
+        xpathExpression: String,
+        maxMatches: Int = DEFAULT_MAX_MATCHES,
+        maxTotalBytes: Int = DEFAULT_MAX_TOTAL_BYTES,
+        maxElementHtmlBytes: Int = DEFAULT_MAX_ELEMENT_HTML_BYTES
+    ): Evaluation {
         val sanitizedHtml = sanitizeHtmlInput(html)
         val jsoupDocument = Jsoup.parse(sanitizedHtml)
         val document = W3CDom().fromJsoup(jsoupDocument)
@@ -100,7 +112,12 @@ object HtmlXPathEngine {
         // namespaces are stripped (in practice HTML is not namespace
         // driven).
         stripNamespaces(document)
-        val xpath = xpathFactory.newXPath()
+        // JAXP XPathFactory 不是线程安全的；工作流可并行执行，每次求值
+        // 新建一个实例，避免共享可变状态。
+        // JAXP XPathFactory is not thread-safe; workflows may run in
+        // parallel, so create one instance per evaluation instead of
+        // sharing mutable state.
+        val xpath = XPathFactory.newInstance().newXPath()
 
         val nodeSet = runCatching {
             xpath.evaluate(xpathExpression, document, XPathConstants.NODESET) as? org.w3c.dom.NodeList
@@ -108,19 +125,43 @@ object HtmlXPathEngine {
 
         if (nodeSet != null && nodeSet.length > 0) {
             val jsoupIndex = buildElementIndex(jsoupDocument, document)
-            val values = ArrayList<String>(nodeSet.length)
-            val elements = ArrayList<Map<String, Any?>>(nodeSet.length)
-            for (i in 0 until nodeSet.length) {
+            val limit = minOf(nodeSet.length, maxMatches.coerceAtLeast(0))
+            val truncated = nodeSet.length > limit
+            val values = ArrayList<String>(limit)
+            val elements = ArrayList<Map<String, Any?>>(limit)
+            var budget = maxTotalBytes.coerceAtLeast(0)
+            var budgetExceeded = false
+            for (i in 0 until limit) {
+                if (budget <= 0) {
+                    budgetExceeded = true
+                    break
+                }
                 val node = nodeSet.item(i)
-                values.add(nodeToValue(node))
-                val info = elementInfo(node, jsoupIndex)
-                if (info != null) elements.add(info)
+                val rawValue = nodeToValue(node)
+                val value = truncateUtf8(rawValue, budget)
+                if (value.length != rawValue.length) budgetExceeded = true
+                budget -= utf8Length(value)
+                values.add(value)
+                val info = elementInfo(
+                    node,
+                    jsoupIndex,
+                    minOf(maxElementHtmlBytes.coerceAtLeast(0), budget)
+                )
+                if (info != null) {
+                    if (info.htmlTruncated) budgetExceeded = true
+                    elements.add(info.fields)
+                    val html = info.fields["html"] as? String
+                    if (html != null) {
+                        budget -= utf8Length(html)
+                    }
+                }
             }
             return Evaluation(
                 values = values,
                 elements = elements,
                 scalarValue = null,
-                matchCount = nodeSet.length
+                matchCount = nodeSet.length,
+                truncated = truncated || budgetExceeded
             )
         }
 
@@ -129,7 +170,12 @@ object HtmlXPathEngine {
         // etc.).
         val scalar = xpath.evaluate(xpathExpression, document)
         if (scalar.isNullOrEmpty()) {
-            return Evaluation(values = emptyList(), elements = emptyList(), scalarValue = null, matchCount = 0)
+            return Evaluation(
+                values = emptyList(),
+                elements = emptyList(),
+                scalarValue = null,
+                matchCount = 0
+            )
         }
         return Evaluation(
             values = listOf(scalar),
@@ -199,7 +245,16 @@ object HtmlXPathEngine {
      * Attribute and text matches are plain value results and return
      * null.
      */
-    internal fun elementInfo(node: Node, index: ElementIndex?): Map<String, Any?>? {
+    internal data class ElementInfo(
+        val fields: Map<String, Any?>,
+        val htmlTruncated: Boolean
+    )
+
+    internal fun elementInfo(
+        node: Node,
+        index: ElementIndex?,
+        maxHtmlBytes: Int = Int.MAX_VALUE
+    ): ElementInfo? {
         if (node.nodeType != Node.ELEMENT_NODE) return null
         val element = node as? Element ?: return null
         val jsoupElement = index?.lookup(element)
@@ -218,13 +273,17 @@ object HtmlXPathEngine {
         // comments).
         val text = jsoupElement?.text()
             ?: (element.textContent ?: "").replace(Regex("\\s+"), " ").trim()
-        val serialized = jsoupElement?.outerHtml()
+        val rawSerialized = jsoupElement?.outerHtml()
             ?: serializeDomElement(element)
-        return linkedMapOf(
-            "tag_name" to element.nodeName.lowercase(),
-            "text" to text,
-            "html" to serialized,
-            "attributes" to attributes
+        val serialized = truncateUtf8(rawSerialized, maxHtmlBytes.coerceAtLeast(0))
+        return ElementInfo(
+            fields = linkedMapOf(
+                "tag_name" to element.nodeName.lowercase(),
+                "text" to text,
+                "html" to serialized,
+                "attributes" to attributes
+            ),
+            htmlTruncated = serialized.length != rawSerialized.length
         )
     }
 
@@ -314,4 +373,26 @@ object HtmlXPathEngine {
         if (e is XPathExpressionException) ErrorKind.XPATH else ErrorKind.PARSE
 
     enum class ErrorKind { XPATH, PARSE }
+
+    /** 不切断 UTF-8 字符地截断到字节预算。
+     *  Truncates to a byte budget without cutting a UTF-8 character. */
+    internal fun truncateUtf8(value: String, maxBytes: Int): String {
+        if (maxBytes <= 0) return ""
+        if (utf8Length(value) <= maxBytes) return value
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        var end = maxBytes.coerceAtMost(bytes.size)
+        while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) end--
+        return String(bytes, 0, end, Charsets.UTF_8)
+    }
+
+    internal fun utf8Length(value: String): Int {
+        var ascii = true
+        for (c in value) {
+            if (c.code > 0x7F) {
+                ascii = false
+                break
+            }
+        }
+        return if (ascii) value.length else value.toByteArray(Charsets.UTF_8).size
+    }
 }

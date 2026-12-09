@@ -7,6 +7,7 @@
 
 package com.chaomixian.vflow.core.workflow.module.network.webview
 
+import com.chaomixian.vflow.core.execution.VariableResolver
 import com.google.gson.Gson
 
 /** WebView 模块支持的 HTTP 方法。
@@ -196,6 +197,53 @@ data class WebViewRequestSpec(
     }
 }
 
+/**
+ * 编辑期输入校验。带变量引用的 URL / 请求头 / 返回变量跳过静态格式
+ * 校验（值要到执行期才确定）；只有纯字面量才严格校验。
+ *
+ * Edit-time input validation. URL / headers / return variable containing
+ * variable references skip static format checks because the value is only
+ * known at execution time; only pure literals are validated strictly.
+ */
+sealed class WebViewInputIssue {
+    object EmptyUrl : WebViewInputIssue()
+    object InvalidUrl : WebViewInputIssue()
+    data class InvalidReturnVariable(val value: String) : WebViewInputIssue()
+    data class InvalidHeaders(val detail: String) : WebViewInputIssue()
+}
+
+object WebViewInputValidator {
+
+    fun validate(rawUrl: String, returnVariable: String?, headersRaw: Any?): WebViewInputIssue? {
+        if (rawUrl.isBlank()) return WebViewInputIssue.EmptyUrl
+
+        if (!VariableResolver.hasVariableReference(rawUrl)) {
+            val normalized = WebViewRequestSpec.normalizeUrl(rawUrl.trim())
+            if (!WebViewRequestSpec.isHttpUrl(normalized)) return WebViewInputIssue.InvalidUrl
+        }
+
+        val variable = returnVariable?.trim()?.takeIf { it.isNotEmpty() }
+        if (variable != null &&
+            !VariableResolver.hasVariableReference(variable) &&
+            !JsScripts.isValidVariablePath(variable)
+        ) {
+            return WebViewInputIssue.InvalidReturnVariable(variable)
+        }
+
+        if (headersRaw != null) {
+            val dynamicHeaders = headersRaw is String &&
+                VariableResolver.hasVariableReference(headersRaw)
+            if (!dynamicHeaders) {
+                when (val parsed = WebViewRequestSpec.parseHeaders(headersRaw)) {
+                    is HeaderParseResult.Invalid -> return WebViewInputIssue.InvalidHeaders(parsed.detail)
+                    is HeaderParseResult.Valid -> Unit
+                }
+            }
+        }
+        return null
+    }
+}
+
 /** 请求头解析结果。
  *  The result of parsing the headers input. */
 sealed class HeaderParseResult {
@@ -280,7 +328,13 @@ data class RequestPlan(
         if (method != "GET" && method != "HEAD" && hasBody) {
             put("Content-Type", bodyContentType)
         }
-        for ((name, value) in userHeaders) put(name, value)
+        // 传输层头（Host / Content-Length / Transfer-Encoding 等）永不接受
+        // 用户覆盖，避免请求走私与语义错乱。
+        // Transport-level headers are never user-overridable, avoiding
+        // request smuggling and broken semantics.
+        for ((name, value) in WebViewUrlPolicy.filterUserHeaders(userHeaders, crossOrigin = false)) {
+            put(name, value)
+        }
         val userCookie = userHeaders.entries
             .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
         val mergedCookie = SetCookieParser.mergeCookieHeaders(userCookie, cookieHeader)
@@ -290,9 +344,22 @@ data class RequestPlan(
         return headers.map { it.key to it.value }
     }
 
-    /** 重定向后续跳跃的请求头：用户头仍然生效。
-     *  Headers for hops after a redirect: user headers still apply. */
-    fun redirectHopHeaders(userAgent: String, cookieHeader: String?): List<Pair<String, String>> {
+    /**
+     * 重定向后续跳跃的请求头。同 origin 时用户头继续生效；跨 origin 时
+     * 只保留安全端到端头并剥离用户 Cookie（新 origin 的 Cookie 仍来自
+     * CookieManager，属于正常浏览器行为）。
+     *
+     * Headers for hops after a redirect. Same-origin keeps user headers;
+     * cross-origin retains only safe end-to-end headers and drops the user
+     * Cookie header (cookies for the new origin still come from the
+     * CookieManager, which is normal browser behavior).
+     */
+    fun redirectHopHeaders(
+        userAgent: String,
+        cookieHeader: String?,
+        crossOrigin: Boolean,
+        includeBodyContentType: Boolean
+    ): List<Pair<String, String>> {
         val headers = LinkedHashMap<String, String>()
         fun put(name: String, value: String) {
             val existing = headers.keys.firstOrNull { it.equals(name, ignoreCase = true) }
@@ -301,9 +368,17 @@ data class RequestPlan(
         }
         put("User-Agent", userAgent)
         put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-        for ((name, value) in userHeaders) put(name, value)
-        val userCookie = userHeaders.entries
-            .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
+        for ((name, value) in WebViewUrlPolicy.filterUserHeaders(userHeaders, crossOrigin)) {
+            put(name, value)
+        }
+        if (includeBodyContentType && headers.keys.none { it.equals("Content-Type", true) }) {
+            put("Content-Type", bodyContentType)
+        }
+        val userCookie = if (crossOrigin) {
+            null
+        } else {
+            userHeaders.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
+        }
         val mergedCookie = SetCookieParser.mergeCookieHeaders(userCookie, cookieHeader)
         if (mergedCookie.isNotEmpty()) put("Cookie", mergedCookie)
         return headers.map { it.key to it.value }

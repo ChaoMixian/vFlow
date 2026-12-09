@@ -10,6 +10,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -88,6 +90,12 @@ interface CookieStore {
 class RelayHopException(val requestedUrl: String, cause: Throwable) :
     Exception("relay hop failed for $requestedUrl: ${cause.message}", cause)
 
+/** 中继策略拒绝（例如重定向到非 http/https、状态被并发改写）。
+ *  A relay policy rejection (e.g. a non-http/https redirect or a
+ *  concurrently changed state). */
+class RelayPolicyException(val requestedUrl: String, val reason: String) :
+    Exception(reason)
+
 /**
  * 驱动 WebView 初始主框架请求链：
  *
@@ -154,25 +162,40 @@ class MainFrameRelay(
         object Done : State()
     }
 
+    private val lock = Any()
     private var state: State = State.AwaitInitial
+    private var generation = 0L
     private val hops = mutableListOf<ChainHop>()
+    private var finalResponse: HopResponse? = null
 
-    /** 最终（非重定向）跳跃的响应信息，可用时非空。
-     *  Response info of the final (non-redirect) hop, non-null when
-     *  available. */
-    var finalResponse: HopResponse? = null
-        private set
+    /**
+     * 正在进行中的网络跳跃。互斥状态在锁内快照，I/O 在锁外执行；
+     * 并发的拦截请求等待同一个结果，而不是在锁内做网络 I/O 或在主线程
+     * 上阻塞。
+     *
+     * The in-flight network hop. Mutex-protected state is snapshotted under
+     * the lock and I/O runs outside it; concurrent intercepts wait for the
+     * same result instead of performing network I/O under the lock or
+     * blocking the main thread.
+     */
+    private var hopInFlight: CompletableFuture<RelayDecision>? = null
 
-    val hopUrls: List<String> get() = hops.map { it.url }
+    private data class HopStart(
+        val targetUrl: String,
+        val method: String,
+        val generation: Long,
+        val future: CompletableFuture<RelayDecision>
+    )
+
+    val hopUrls: List<String>
+        get() = synchronized(lock) { hops.map { it.url } }
 
     /** 最终响应的线程安全快照（写于 WebView IO 线程，读于主线程完成时）。
      *  Thread-safe snapshot of the final response (written on the WebView
      *  IO thread, read on the main thread at completion time). */
-    @Synchronized
-    fun finalResponseSnapshot(): HopResponse? = finalResponse
+    fun finalResponseSnapshot(): HopResponse? = synchronized(lock) { finalResponse }
 
-    @Synchronized
-    fun hopUrlsSnapshot(): List<String> = hops.map { it.url }
+    fun hopUrlsSnapshot(): List<String> = synchronized(lock) { hops.map { it.url } }
 
     data class ChainHop(val url: String, val statusCode: Int)
 
@@ -204,35 +227,84 @@ class MainFrameRelay(
      *
      * Handles one main-frame intercepted request.
      */
-    @Synchronized
     fun intercept(requestUrl: String): RelayDecision {
-        return when (val current = state) {
-            is State.Done -> RelayDecision.PassThrough
-            is State.AwaitRedirect -> {
-                if (requestUrl != current.location) {
-                    // 重定向挂起期间出现了意料之外的主框架请求
-                    // （例如用户在链中途点击了链接）：由我们代为跟随重定向，
-                    // 让 WebView 随后赶上。
-                    // An unexpected main-frame request appeared while a
-                    // redirect is pending (e.g. the user clicked a link
-                    // mid-chain): we follow the redirect on its behalf so
-                    // the WebView can catch up.
-                    performHop(current.location, current.nextMethod)
-                } else {
-                    performHop(requestUrl, current.nextMethod)
+        var waitFor: CompletableFuture<RelayDecision>? = null
+        var start: HopStart? = null
+
+        synchronized(lock) {
+            when (val current = state) {
+                is State.Done -> return RelayDecision.PassThrough
+                is State.AwaitRedirect, is State.AwaitInitial -> {
+                    val inFlight = hopInFlight
+                    if (inFlight != null) {
+                        waitFor = inFlight
+                    } else {
+                        if (hops.size >= maxHops) {
+                            state = State.Done
+                            tooManyRedirects = true
+                            generation++
+                            return RelayDecision.Respond(
+                                508,
+                                "Too Many Redirects",
+                                listOf("Content-Type" to "text/plain; charset=utf-8"),
+                                TOO_MANY_REDIRECTS_BODY
+                            )
+                        }
+                        // 重定向挂起期间出现了意料之外的主框架请求
+                        // （例如用户在链中途点击了链接）：由我们代为跟随
+                        // 重定向，让 WebView 随后赶上。
+                        // An unexpected main-frame request appeared while a
+                        // redirect is pending (e.g. the user clicked a link
+                        // mid-chain): follow the redirect on its behalf so
+                        // the WebView can catch up.
+                        val targetUrl = if (current is State.AwaitRedirect) current.location else requestUrl
+                        val method = if (current is State.AwaitRedirect) current.nextMethod else plan.method
+                        val future = CompletableFuture<RelayDecision>()
+                        generation++
+                        hopInFlight = future
+                        start = HopStart(targetUrl, method, generation, future)
+                    }
                 }
             }
-            is State.AwaitInitial -> performHop(requestUrl, plan.method)
+        }
+
+        waitFor?.let { return awaitHop(it) }
+        val hop = start ?: throw IllegalStateException("relay hop was not started")
+        return executeHop(hop)
+    }
+
+    private fun awaitHop(future: CompletableFuture<RelayDecision>): RelayDecision {
+        return try {
+            future.get()
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            throw when (cause) {
+                is RelayHopException -> cause
+                is RelayPolicyException -> cause
+                else -> RelayHopException("", cause ?: e)
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw RelayPolicyException("", "interrupted while waiting for relay hop")
         }
     }
 
-    private fun performHop(url: String, method: String): RelayDecision {
-        if (hops.size >= maxHops) {
-            state = State.Done
-            tooManyRedirects = true
-            return RelayDecision.Respond(508, "Too Many Redirects", listOf("Content-Type" to "text/plain; charset=utf-8"), TOO_MANY_REDIRECTS_BODY)
+    private fun executeHop(start: HopStart): RelayDecision {
+        try {
+            val decision = performHop(start.targetUrl, start.method, start.generation)
+            start.future.complete(decision)
+            return decision
+        } catch (t: Throwable) {
+            start.future.completeExceptionally(t)
+            throw t
+        } finally {
+            synchronized(lock) {
+                if (hopInFlight === start.future) hopInFlight = null
+            }
         }
+    }
 
+    private fun performHop(url: String, method: String, startGeneration: Long): RelayDecision {
         val cookieHeader = cookieStore.requestCookieHeader(url)
         // 跳跃携带请求体的条件：跳跃方法不是 GET 且计划携带请求体 ——
         // 即带请求体的初始请求，以及保留方法的 307/308 重定向。
@@ -240,11 +312,13 @@ class MainFrameRelay(
         // has a body — i.e. the initial request with a body, plus
         // method-preserving 307/308 redirects.
         val hopHasBody = method != "GET" && plan.hasBody
-        val headers = if (hops.isEmpty()) {
+        val previousUrl = synchronized(lock) { hops.lastOrNull()?.url }
+        val isFirstHop = previousUrl == null
+        val headers = if (isFirstHop) {
             plan.firstHopHeaders(userAgent, cookieHeader)
         } else {
-            plan.redirectHopHeaders(userAgent, cookieHeader)
-                .let { list -> if (hopHasBody) list + ("Content-Type" to plan.bodyContentType) else list }
+            val crossOrigin = !WebViewUrlPolicy.isSameOrigin(previousUrl, url)
+            plan.redirectHopHeaders(userAgent, cookieHeader, crossOrigin, hopHasBody)
         }
         val body = plan.bodyBytes.takeIf { hopHasBody }
 
@@ -259,12 +333,22 @@ class MainFrameRelay(
             runCatching { cookieStore.applySetCookie(url, setCookie) }
             cookieCollector.recordSetCookie(url, setCookie)
         }
-        hops.add(ChainHop(url, response.statusCode))
 
         if (response.isRedirect && response.redirectLocation != null) {
             val resolved = resolveLocation(url, response.redirectLocation)
-            val nextMethod = RequestPlan.methodForRedirect(response.statusCode, plan.method)
-            state = State.AwaitRedirect(resolved, nextMethod, clock())
+            if (!WebViewUrlPolicy.isAllowedNavigation(resolved)) {
+                throw RelayPolicyException(
+                    resolved,
+                    "redirect blocked: only http/https is allowed"
+                )
+            }
+            val nextMethod = RequestPlan.methodForRedirect(response.statusCode, method)
+            synchronized(lock) {
+                requireGeneration(startGeneration, url)
+                hops.add(ChainHop(url, response.statusCode))
+                state = State.AwaitRedirect(resolved, nextMethod, clock())
+                generation++
+            }
             return RelayDecision.Respond(
                 statusCode = response.statusCode,
                 reasonPhrase = response.reasonPhrase,
@@ -273,8 +357,13 @@ class MainFrameRelay(
             )
         }
 
-        finalResponse = response
-        state = State.Done
+        synchronized(lock) {
+            requireGeneration(startGeneration, url)
+            hops.add(ChainHop(url, response.statusCode))
+            finalResponse = response
+            state = State.Done
+            generation++
+        }
         val deliveredBody = if (response.body.size > maxBodyBytes) response.body.copyOf(maxBodyBytes) else response.body
         return RelayDecision.Respond(
             statusCode = response.statusCode,
@@ -282,6 +371,12 @@ class MainFrameRelay(
             headers = responseHeadersForWebView(response, null),
             body = deliveredBody
         )
+    }
+
+    private fun requireGeneration(expected: Long, url: String) {
+        if (generation != expected) {
+            throw RelayPolicyException(url, "relay state changed during network hop")
+        }
     }
 
     /**
@@ -313,6 +408,7 @@ class MainFrameRelay(
 
     /** 链超过跳跃上限时为真（由会话检查）。
      *  True when the chain exceeded the hop limit (checked by the session). */
+    @Volatile
     var tooManyRedirects: Boolean = false
         private set
 
@@ -326,22 +422,24 @@ class MainFrameRelay(
      * fed to WebView.loadUrl(); the resulting request re-enters [intercept]
      * and the chain continues.
      */
-    @Synchronized
     fun takeOverIfStalled(now: Long = clock()): String? {
-        val current = state as? State.AwaitRedirect ?: return null
-        val stalled = now - current.since >= redirectStallTimeoutMs
-        if (!stalled) return null
-        if (current.takeovers >= maxTakeovers) {
-            redirectStalled = true
-            return null
+        synchronized(lock) {
+            val current = state as? State.AwaitRedirect ?: return null
+            val stalled = now - current.since >= redirectStallTimeoutMs
+            if (!stalled) return null
+            if (current.takeovers >= maxTakeovers) {
+                redirectStalled = true
+                return null
+            }
+            state = current.copy(since = now, takeovers = current.takeovers + 1)
+            return current.location
         }
-        state = current.copy(since = now, takeovers = current.takeovers + 1)
-        return current.location
     }
 
     /** 反复接管后重定向仍未被跟随时为真。
      *  True when the redirect is still not followed after repeated
      *  takeovers. */
+    @Volatile
     var redirectStalled: Boolean = false
         private set
 
@@ -353,24 +451,23 @@ class MainFrameRelay(
      * redirect is still pending (some WebView versions render an empty body
      * for a relayed 3xx instead of following it).
      */
-    @Synchronized
     fun notifyPageFinished() {
-        val current = state as? State.AwaitRedirect ?: return
-        state = current.copy(since = clock() - (redirectStallTimeoutMs - 600))
+        synchronized(lock) {
+            val current = state as? State.AwaitRedirect ?: return
+            state = current.copy(since = clock() - (redirectStallTimeoutMs - 600))
+        }
     }
 
     /** 初始请求链仍在进行中时为真。
      *  True while the initial request chain is still in progress. */
-    @Synchronized
-    fun isChainActive(): Boolean = state !is State.Done
+    fun isChainActive(): Boolean = synchronized(lock) { state !is State.Done }
 
     /**
      * 输出摘要: (url, status) 跳跃列表。
      *
      * Output summary: the list of (url, status) hops.
      */
-    @Synchronized
-    fun chainSummary(): List<ChainHop> = hops.toList()
+    fun chainSummary(): List<ChainHop> = synchronized(lock) { hops.toList() }
 
     internal fun resolveLocation(baseUrl: String, location: String): String {
         return try {
@@ -399,7 +496,8 @@ class MainFrameRelay(
  */
 class OkHttpHopClient(
     connectTimeoutSeconds: Long = 12,
-    readTimeoutSeconds: Long = 12
+    readTimeoutSeconds: Long = 12,
+    private val maxBodyBytes: Int = 8 * 1024 * 1024
 ) : HopHttpClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -429,7 +527,9 @@ class OkHttpHopClient(
         }
 
         client.newCall(builder.build()).execute().use { response ->
-            val body = response.body?.bytes() ?: ByteArray(0)
+            val body = response.body?.source()?.use { source ->
+                LimitedBodyReader.read(source, maxBodyBytes)
+            } ?: ByteArray(0)
             val isRedirect = response.code in 300..399 && response.header("Location") != null
             // 实际发出的请求头：OkHttp 会补充 Host / Connection /
             // Content-Length 等传输层头，作为 request_headers 输出上报。
@@ -448,5 +548,26 @@ class OkHttpHopClient(
                 requestHeaders = sentRequestHeaders
             )
         }
+    }
+}
+
+/**
+ * 以最多 `maxBodyBytes + 1` 字节读取响应体：多读的一个字节只用于判断
+ * 是否超限，避免 `bytes()` 先整包分配内存导致 OOM。
+ *
+ * Reads a response body up to `maxBodyBytes + 1` bytes: the extra byte is
+ * only used to detect truncation, avoiding the full-memory allocation of
+ * `bytes()` and its OOM risk.
+ */
+internal object LimitedBodyReader {
+    fun read(source: okio.Source, maxBodyBytes: Int): ByteArray {
+        val safeMax = maxBodyBytes.coerceAtLeast(0)
+        val limit = safeMax.toLong() + 1L
+        val buffer = okio.Buffer()
+        while (buffer.size < limit) {
+            val read = source.read(buffer, limit - buffer.size)
+            if (read == -1L) break
+        }
+        return buffer.readByteArray()
     }
 }

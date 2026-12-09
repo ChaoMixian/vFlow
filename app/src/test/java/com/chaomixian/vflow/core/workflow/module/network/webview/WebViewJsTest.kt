@@ -120,6 +120,15 @@ class JsScriptsTest {
     }
 
     @Test
+    fun `dotted return variable checks the root before nested access`() {
+        val script = JsScripts.buildReturnVariableScript("a.b.c")
+        assertTrue(script.contains("typeof a === 'undefined'"))
+        assertTrue(script.contains("typeof a.b === 'undefined'"))
+        assertTrue(script.contains("typeof a.b.c === 'undefined'"))
+        assertTrue(script.contains("value: a.b.c"))
+    }
+
+    @Test
     fun `document html script serializes doctype and document element`() {
         val script = JsScripts.buildDocumentHtmlScript()
         assertTrue(script.contains("document.doctype"))

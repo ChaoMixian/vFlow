@@ -28,6 +28,8 @@ object WebViewOutputCollector {
      *  Maximum serialized byte size of the return value. */
     const val MAX_RETURN_VALUE_BYTES = 300_000
 
+    const val REDACTED = "[redacted]"
+
     private val gson = Gson()
 
     /**
@@ -81,6 +83,16 @@ object WebViewOutputCollector {
         val headersMap = LinkedHashMap<String, Any?>()
         if (snapshot.responseHeaders != null && snapshot.responseInfoMatchesDisplayedPage) {
             for ((name, value) in snapshot.responseHeaders) {
+                // Set-Cookie 已经应用到 CookieManager 并单独输出到 cookies；
+                // 默认不再把会话 Cookie 复制进 response_headers。
+                // Set-Cookie is already applied to the CookieManager and
+                // emitted separately in cookies; do not copy session cookies
+                // into response_headers by default.
+                if (name.equals("Set-Cookie", ignoreCase = true) ||
+                    name.equals("Set-Cookie2", ignoreCase = true)
+                ) {
+                    continue
+                }
                 val existing = headersMap.keys.firstOrNull { it.equals(name, ignoreCase = true) }
                 if (existing != null) {
                     headersMap[existing] = "${headersMap[existing]}, $value"
@@ -99,11 +111,12 @@ object WebViewOutputCollector {
         val requestHeadersMap = LinkedHashMap<String, Any?>()
         if (snapshot.requestHeaders != null && snapshot.responseInfoMatchesDisplayedPage) {
             for ((name, value) in snapshot.requestHeaders) {
+                val safeValue = if (isSensitiveRequestHeader(name)) REDACTED else value
                 val existing = requestHeadersMap.keys.firstOrNull { it.equals(name, ignoreCase = true) }
                 if (existing != null) {
-                    requestHeadersMap[existing] = "${requestHeadersMap[existing]}, $value"
+                    requestHeadersMap[existing] = "${requestHeadersMap[existing]}, $safeValue"
                 } else {
-                    requestHeadersMap[name] = value
+                    requestHeadersMap[name] = safeValue
                 }
             }
         }
@@ -151,6 +164,12 @@ object WebViewOutputCollector {
     }
 
     fun serializeOutputs(outputs: Map<String, Any?>): String = gson.toJson(outputs)
+
+    private fun isSensitiveRequestHeader(name: String): Boolean =
+        name.equals("Cookie", ignoreCase = true) ||
+            name.equals("Cookie2", ignoreCase = true) ||
+            name.equals("Authorization", ignoreCase = true) ||
+            name.equals("Proxy-Authorization", ignoreCase = true)
 
     /**
      * 超出大小预算的返回值被丢弃，并把 return_value_type 标记为

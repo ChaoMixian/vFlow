@@ -240,48 +240,38 @@ class WebViewModule : BaseModule() {
     }
 
     override fun validate(step: ActionStep, allSteps: List<ActionStep>): ValidationResult {
-        // 编辑期校验使用原始文本；变量插值发生在执行期。
-        // Validation at edit time uses the raw text; variable interpolation
-        // happens at execution time.
         val rawUrl = step.parameters["url"]?.toString() ?: ""
-        if (rawUrl.isBlank()) {
-            return ValidationResult(
+        val returnVariable = step.parameters["return_variable"]?.toString()
+        val issue = WebViewInputValidator.validate(
+            rawUrl = rawUrl,
+            returnVariable = returnVariable,
+            headersRaw = step.parameters["headers"]
+        )
+        return when (issue) {
+            null -> ValidationResult(isValid = true)
+            WebViewInputIssue.EmptyUrl -> ValidationResult(
                 isValid = false,
                 errorMessage = appContext.getString(R.string.error_vflow_network_webview_empty_url)
             )
-        }
-        val normalized = WebViewRequestSpec.normalizeUrl(rawUrl.trim())
-        if (!WebViewRequestSpec.isHttpUrl(normalized)) {
-            return ValidationResult(
+            WebViewInputIssue.InvalidUrl -> ValidationResult(
                 isValid = false,
                 errorMessage = appContext.getString(R.string.error_vflow_network_webview_invalid_url)
             )
-        }
-        val returnVariable = (step.parameters["return_variable"] as? String)
-            ?.trim()?.takeIf { it.isNotEmpty() }
-        if (returnVariable != null && !JsScripts.isValidVariablePath(returnVariable)) {
-            return ValidationResult(
+            is WebViewInputIssue.InvalidReturnVariable -> ValidationResult(
                 isValid = false,
                 errorMessage = String.format(
                     appContext.getString(R.string.error_vflow_network_webview_invalid_return_variable),
-                    returnVariable
+                    issue.value
+                )
+            )
+            is WebViewInputIssue.InvalidHeaders -> ValidationResult(
+                isValid = false,
+                errorMessage = String.format(
+                    appContext.getString(R.string.error_vflow_network_webview_invalid_headers),
+                    issue.detail
                 )
             )
         }
-        val headersRaw = step.parameters["headers"]
-        if (headersRaw != null) {
-            val parsed = WebViewRequestSpec.parseHeaders(headersRaw)
-            if (parsed is HeaderParseResult.Invalid) {
-                return ValidationResult(
-                    isValid = false,
-                    errorMessage = String.format(
-                        appContext.getString(R.string.error_vflow_network_webview_invalid_headers),
-                        parsed.detail
-                    )
-                )
-            }
-        }
-        return ValidationResult(isValid = true)
     }
 
     override suspend fun execute(
@@ -335,7 +325,8 @@ class WebViewModule : BaseModule() {
         // 进度提示：加载中；确认模式额外提示等待用户确认。
         // Progress updates: loading; confirmation mode additionally waits
         // for the user to confirm.
-        onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_network_webview_loading, spec.url)))
+        val safeUrl = WebViewUrlPolicy.sanitizeForLog(spec.url)
+        onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_network_webview_loading, safeUrl)))
         if (!spec.headless) {
             onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_network_webview_waiting_confirm)))
         }

@@ -75,6 +75,44 @@ class WebViewOutputCollectorTest {
     }
 
     @Test
+    fun `set cookie is never copied into response headers`() {
+        val outputs = WebViewOutputCollector.buildOutputs(
+            snapshot(
+                headers = listOf(
+                    "Content-Type" to "text/html",
+                    "Set-Cookie" to "session=secret; HttpOnly",
+                    "set-cookie" to "other=1"
+                )
+            )
+        )
+        val headers = outputs["response_headers"] as Map<*, *>
+        assertEquals(setOf("Content-Type"), headers.keys)
+        assertTrue(headers.values.none { it.toString().contains("secret") })
+    }
+
+    @Test
+    fun `sensitive request headers are redacted`() {
+        val outputs = WebViewOutputCollector.buildOutputs(
+            snapshot(
+                requestHeaders = listOf(
+                    "Host" to "example.com",
+                    "Authorization" to "Bearer secret",
+                    "Proxy-Authorization" to "Basic secret",
+                    "Cookie" to "sid=secret",
+                    "X-Trace" to "visible"
+                )
+            )
+        )
+        val headers = outputs["request_headers"] as Map<*, *>
+        assertEquals("example.com", headers["Host"])
+        assertEquals(WebViewOutputCollector.REDACTED, headers["Authorization"])
+        assertEquals(WebViewOutputCollector.REDACTED, headers["Proxy-Authorization"])
+        assertEquals(WebViewOutputCollector.REDACTED, headers["Cookie"])
+        assertEquals("visible", headers["X-Trace"])
+        assertTrue(headers.values.none { it.toString().contains("secret") })
+    }
+
+    @Test
     fun `request headers default to an empty map when unavailable`() {
         val outputs = WebViewOutputCollector.buildOutputs(snapshot(requestHeaders = null))
         assertEquals(emptyMap<String, Any?>(), outputs["request_headers"])

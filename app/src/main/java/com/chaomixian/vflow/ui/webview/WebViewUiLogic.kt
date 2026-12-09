@@ -7,6 +7,8 @@
 
 package com.chaomixian.vflow.ui.webview
 
+import com.chaomixian.vflow.core.workflow.module.network.webview.WebViewUrlPolicy
+
 /**
  * 确认界面（非后台模式）的纯展示逻辑。
  *
@@ -14,30 +16,30 @@ package com.chaomixian.vflow.ui.webview
  */
 object WebViewUiLogic {
 
-    /** 权威模式: scheme://[userinfo@]host[:port]/...
-     *  Authority pattern: scheme://[userinfo@]host[:port]/... */
-    private val HOST_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^/@]*@)?([^/:?#]+)")
+    private const val MAX_SUBTITLE_CHARS = 80
 
     /**
-     * 确认界面应用栏的标题规则：使用页面的文档标题；页面没有标题时
-     * 回退到 URL 的域名（无法解析主机时使用 URL 本身）。
+     * 标题栏永远显示真实 URL（去掉 userinfo 与 fragment，保留
+     * scheme/host/port/path/query），页面 `<title>` 不得替换 host。
      *
-     * The title rule for the confirmation screen's app bar: use the page's
-     * document title; when the page has no title, fall back to the URL's
-     * domain (or the URL itself when no host can be parsed).
+     * The app bar always shows the real URL (userinfo and fragment removed;
+     * scheme/host/port/path/query kept); the page `<title>` may never
+     * replace the host.
      */
-    fun resolveToolbarTitle(pageTitle: String?, url: String?): String {
+    fun displayUrl(url: String?): String = WebViewUrlPolicy.sanitizeForDisplay(url)
+
+    /** 页面标题只作为副标题显示，并限制长度。
+     *  The page title is shown only as a bounded subtitle. */
+    fun pageSubtitle(pageTitle: String?): String {
         val title = pageTitle?.trim().orEmpty()
-        if (title.isNotEmpty()) return title
-        val currentUrl = url?.trim().orEmpty()
-        if (currentUrl.isEmpty()) return ""
-        val host = extractHost(currentUrl)
-        return if (!host.isNullOrEmpty()) host else currentUrl
+        return if (title.length <= MAX_SUBTITLE_CHARS) title else title.take(MAX_SUBTITLE_CHARS) + "…"
     }
 
-    /** 提取绝对 URL 的主机部分（纯函数，不使用 android.net.Uri）。
-     *  Extracts the host of an absolute URL (a pure function, not using
-     *  android.net.Uri). */
-    internal fun extractHost(url: String): String? =
-        HOST_PATTERN.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
+    fun isHttps(url: String?): Boolean = WebViewUrlPolicy.isHttps(url)
+
+    /** 只有页面加载完成且中继链结束才允许确认。
+     *  Confirmation is allowed only after page load finished and the relay
+     *  chain ended. */
+    fun canConfirm(pageFinished: Boolean, relayChainActive: Boolean): Boolean =
+        pageFinished && !relayChainActive
 }

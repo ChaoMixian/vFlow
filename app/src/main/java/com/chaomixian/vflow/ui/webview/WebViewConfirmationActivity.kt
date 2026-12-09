@@ -17,7 +17,9 @@ package com.chaomixian.vflow.ui.webview
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
 import android.webkit.WebView
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.chaomixian.vflow.R
@@ -58,15 +60,19 @@ import com.google.android.material.snackbar.Snackbar
 class WebViewConfirmationActivity : AppCompatActivity() {
 
     private lateinit var toolbar: MaterialToolbar
+    private lateinit var insecureWarning: TextView
     private var webView: WebView? = null
     private var session: com.chaomixian.vflow.core.workflow.module.network.webview.WebViewSession? = null
     private var confirmed = false
+    private var confirmEnabled = false
+    private var checkMenuItem: MenuItem? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_webview_confirmation)
 
         toolbar = findViewById(R.id.toolbar_webview_confirmation)
+        insecureWarning = findViewById(R.id.text_webview_insecure_warning)
         webView = findViewById(R.id.webview_confirmation)
 
         val sessionId = intent?.getStringExtra(EXTRA_SESSION_ID).orEmpty()
@@ -82,7 +88,8 @@ class WebViewConfirmationActivity : AppCompatActivity() {
             val view = webView
             if (view != null && view.canGoBack()) view.goBack()
         }
-        toolbar.title = WebViewUiLogic.resolveToolbarTitle(null, currentSession.spec.url)
+        toolbar.title = WebViewUiLogic.displayUrl(currentSession.spec.url)
+        updateInsecureWarning(currentSession.spec.url)
 
         // 系统返回手势与应用栏返回按钮行为一致：导航 WebView 历史；
         // 在没有 Check 的情况下离开界面则取消模块（onDestroy 处理）。
@@ -103,12 +110,34 @@ class WebViewConfirmationActivity : AppCompatActivity() {
         currentSession.attachWebView(webView!!, this)
     }
 
-    fun onPageTitleReceived(title: String?, url: String?) {
-        toolbar.title = WebViewUiLogic.resolveToolbarTitle(title, url)
+    /**
+     * 会话页面状态变化：标题栏始终显示真实 URL（去掉 userinfo），页面
+     * 标题只作为副标题；非 HTTPS 显示警告；确认按钮只有在最终页面加载
+     * 完成、中继链结束后才启用。
+     *
+     * Session page-state change: the app bar always shows the real URL
+     * (userinfo removed) and the page title is only a subtitle; non-HTTPS
+     * shows a warning; the confirm button is enabled only after the final
+     * page finished and the relay chain ended.
+     */
+    fun onPageStateChanged(url: String?, title: String?, canConfirm: Boolean) {
+        val currentUrl = url?.takeIf { it.isNotBlank() } ?: session?.spec?.url
+        toolbar.title = WebViewUiLogic.displayUrl(currentUrl)
+        toolbar.subtitle = WebViewUiLogic.pageSubtitle(title)
+        updateInsecureWarning(currentUrl)
+        confirmEnabled = canConfirm
+        checkMenuItem?.isEnabled = canConfirm
+    }
+
+    private fun updateInsecureWarning(url: String?) {
+        insecureWarning.visibility =
+            if (WebViewUiLogic.isHttps(url)) View.GONE else View.VISIBLE
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_webview_confirmation, menu)
+        checkMenuItem = menu.findItem(R.id.action_webview_check)
+        checkMenuItem?.isEnabled = confirmEnabled
         return true
     }
 
@@ -124,6 +153,14 @@ class WebViewConfirmationActivity : AppCompatActivity() {
 
     private fun onCheckPressed() {
         if (confirmed) return
+        if (!confirmEnabled || session?.canConfirm() != true) {
+            Snackbar.make(
+                findViewById(android.R.id.content),
+                R.string.webview_confirmation_not_ready,
+                Snackbar.LENGTH_SHORT
+            ).show()
+            return
+        }
         confirmed = true
         val view = webView
         if (view == null) {

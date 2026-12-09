@@ -1272,6 +1272,7 @@
     <string name="output_vflow_data_parse_html_all_elements_name">所有匹配元素</string>
     <string name="output_vflow_data_parse_html_scalar_value_name">标量结果</string>
     <string name="output_vflow_data_parse_html_match_count_name">匹配数量</string>
+    <string name="output_vflow_data_parse_html_truncated_name">结果已截断</string>
     <string name="error_vflow_data_parse_html_param_error">参数错误</string>
     <string name="error_vflow_data_parse_html_empty">HTML 文本不能为空</string>
     <string name="error_vflow_data_parse_html_xpath_empty">XPath 不能为空</string>
@@ -1353,6 +1354,8 @@
     <string name="msg_vflow_network_webview_loading" formatted="false">正在打开网页 %s …</string>
     <string name="msg_vflow_network_webview_waiting_confirm">等待用户确认页面…</string>
     <string name="webview_confirmation_check">确认</string>
+    <string name="webview_confirmation_insecure_warning">不安全：当前页面通过 HTTP 加载，内容可能被篡改或窃听。</string>
+    <string name="webview_confirmation_not_ready">页面尚未加载完成，请稍候再确认。</string>
 
     <!-- vflow.network.bark_push -->
     <string name="module_vflow_network_bark_push_name">Bark 推送</string>
