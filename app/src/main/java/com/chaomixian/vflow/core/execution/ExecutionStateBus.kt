@@ -23,20 +23,20 @@ sealed class ExecutionState {
     data class Finished(
         override val workflowId: String,
         override val executionInstanceId: String,
-        val detailedLog: String
+        val logFile: String?
     ) : ExecutionState()
     /** 工作流被用户或系统取消。 */
     data class Cancelled(
         override val workflowId: String,
         override val executionInstanceId: String,
-        val detailedLog: String
+        val logFile: String?
     ) : ExecutionState()
     /** 工作流执行失败。 stepIndex 用于UI高亮失败的步骤 */
     data class Failure(
         override val workflowId: String,
         override val executionInstanceId: String,
         val stepIndex: Int,
-        val detailedLog: String
+        val logFile: String?
     ) : ExecutionState()
 }
 

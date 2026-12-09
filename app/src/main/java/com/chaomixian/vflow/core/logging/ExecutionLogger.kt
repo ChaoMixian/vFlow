@@ -33,7 +33,7 @@ object ExecutionLogger {
                                     timestamp = System.currentTimeMillis(),
                                     status = LogStatus.SUCCESS,
                                     message = context.getString(R.string.log_message_execution_completed),
-                                    detailedLog = state.detailedLog,
+                                    logFile = state.logFile,
                                     messageKey = LogMessageKey.EXECUTION_COMPLETED
                                 )
                             )
@@ -49,7 +49,7 @@ object ExecutionLogger {
                                     timestamp = System.currentTimeMillis(),
                                     status = LogStatus.CANCELLED,
                                     message = context.getString(R.string.log_message_execution_cancelled),
-                                    detailedLog = state.detailedLog,
+                                    logFile = state.logFile,
                                     messageKey = LogMessageKey.EXECUTION_CANCELLED
                                 )
                             )
@@ -77,7 +77,7 @@ object ExecutionLogger {
                                         stepNumber,
                                         moduleName
                                     ),
-                                    detailedLog = state.detailedLog,
+                                    logFile = state.logFile,
                                     messageKey = LogMessageKey.EXECUTION_FAILED_AT_STEP,
                                     messageArgs = listOf(stepNumber, moduleName)
                                 )

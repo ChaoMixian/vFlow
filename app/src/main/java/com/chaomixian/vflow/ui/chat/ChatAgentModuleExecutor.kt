@@ -7,6 +7,7 @@ import com.chaomixian.vflow.core.execution.ExecutionStateBus
 import com.chaomixian.vflow.core.execution.ExecutionServices
 import com.chaomixian.vflow.core.execution.WorkflowExecutor
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.module.ActionModule
 import com.chaomixian.vflow.core.module.ExecutionResult
 import com.chaomixian.vflow.core.module.InputDefinition
@@ -1459,9 +1460,9 @@ internal class ChatAgentModuleExecutor(
 
     private fun ExecutionState.detailedLogOrEmpty(): String {
         return when (this) {
-            is ExecutionState.Finished -> detailedLog
-            is ExecutionState.Failure -> detailedLog
-            is ExecutionState.Cancelled -> detailedLog
+            is ExecutionState.Finished -> LogManager.readLogTail(logFile)
+            is ExecutionState.Failure -> LogManager.readLogTail(logFile)
+            is ExecutionState.Cancelled -> LogManager.readLogTail(logFile)
             is ExecutionState.Running -> ""
         }
     }

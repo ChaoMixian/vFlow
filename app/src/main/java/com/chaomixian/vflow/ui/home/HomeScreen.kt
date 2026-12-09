@@ -930,11 +930,8 @@ private fun LogDetailDialog(
                     color = MaterialTheme.colorScheme.primary
                 )
                 LogDetailCodeBlock(
-                    text = if (!log.detailedLog.isNullOrEmpty()) {
-                        log.detailedLog
-                    } else {
-                        stringResource(R.string.text_no_detailed_logs)
-                    },
+                    text = LogManager.getDetailedLog(log)
+                        ?: stringResource(R.string.text_no_detailed_logs),
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }

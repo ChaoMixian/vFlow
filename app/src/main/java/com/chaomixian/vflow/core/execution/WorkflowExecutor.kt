@@ -34,7 +34,10 @@ import com.chaomixian.vflow.services.ServiceStateBus
 import com.chaomixian.vflow.services.WorkflowExecutionWakeLockManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.TimeoutCancellationException
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileWriter
+import java.io.PrintWriter
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
@@ -56,8 +59,32 @@ object WorkflowExecutor {
     // 用于标记某次执行是否已通过失败分支完成收尾，避免 finally 再次广播结束态
     private val failedExecutions = ConcurrentHashMap<String, Boolean>()
 
-    // 用于存储每个正在运行的工作流的详细日志
-    private val executionLogs = ConcurrentHashMap<String, StringBuilder>()
+    // 用于存储每个正在运行的工作流的详细日志。
+    // 日志行流式写入磁盘文件，堆内存占用与日志总量无关，避免长循环执行导致 OOM。
+    private val executionLogs = ConcurrentHashMap<String, LiveExecutionLog>()
+
+    /**
+     * 一次（或一组并行）执行的实时日志文件。
+     * 文件名由 LogManager 生成；执行结束后关闭写入并保留文件，供历史记录按需读取。
+     */
+    private class LiveExecutionLog(val file: File, val writer: PrintWriter) {
+        fun appendLine(line: String) {
+            synchronized(writer) { writer.println(line) }
+        }
+    }
+
+    private fun getOrCreateExecutionLog(workflowId: String): LiveExecutionLog =
+        executionLogs.getOrPut(workflowId) {
+            val file = File(StorageManager.logsDir, LogManager.newLogFileName(workflowId, System.currentTimeMillis()))
+            LiveExecutionLog(file, PrintWriter(BufferedWriter(FileWriter(file)), true))
+        }
+
+    /** 结束一次执行的日志写入：关闭文件并保留内容（历史记录条目仍需读取）。 */
+    private fun closeExecutionLog(workflowId: String) {
+        executionLogs.remove(workflowId)?.let { live ->
+            runCatching { live.writer.close() }
+        }
+    }
 
     // 用于在协程间传递当前 Root Workflow ID 的 ThreadLocal
     private val currentRootWorkflowId = ThreadLocal<String>()
@@ -92,12 +119,12 @@ object WorkflowExecutor {
         private fun appendToLog(level: String, tag: String, message: String, throwable: Throwable?) {
             // 从 ThreadLocal 中获取当前上下文的工作流 ID
             val workflowId = currentRootWorkflowId.get() ?: return
-            val sb = executionLogs[workflowId] ?: return
+            val liveLog = executionLogs[workflowId] ?: return
 
             val time = dateFormat.format(Date())
-            sb.append("[$time] $level/$tag: $message\n")
+            liveLog.appendLine("[$time] $level/$tag: $message")
             if (throwable != null) {
-                sb.append(throwable.stackTraceToString()).append("\n")
+                liveLog.appendLine(throwable.stackTraceToString())
             }
         }
     }
@@ -158,18 +185,18 @@ object WorkflowExecutor {
         }
         if (!isRunning(workflow.id)) {
             stoppedWorkflows.remove(workflow.id)
-            executionLogs.remove(workflow.id)
+            // 上一次异常残留的实时日志没有对应的历史记录条目，关闭并删除
+            executionLogs.remove(workflow.id)?.let { leftover ->
+                runCatching { leftover.writer.close() }
+                runCatching { leftover.file.delete() }
+            }
         }
 
-        val logBuffer = executionLogs.getOrPut(workflow.id) { StringBuilder() }
-        synchronized(logBuffer) {
-            if (logBuffer.isNotEmpty()) {
-                logBuffer.append("\n")
-            }
-            logBuffer.append("--- 开始执行: ${workflow.name} ---\n")
-            logBuffer.append("ID: ${workflow.id}\n")
-            if (triggerData != null) logBuffer.append("触发数据: $triggerData\n")
-        }
+        val liveLog = getOrCreateExecutionLog(workflow.id)
+        if (liveLog.file.length() > 0L) liveLog.appendLine("") // 并行执行时与已有内容分隔
+        liveLog.appendLine("--- 开始执行: ${workflow.name} ---")
+        liveLog.appendLine("ID: ${workflow.id}")
+        if (triggerData != null) liveLog.appendLine("触发数据: $triggerData")
 
         val executionInstanceId = "${workflow.id}_${UUID.randomUUID()}"
         val job = executorScope.launch {
@@ -285,12 +312,12 @@ object WorkflowExecutor {
                         // 如果协程不再活跃且不是因为“停止工作流”模块导致的，则视为手动取消
                         val wasCancelled = isCoroutineCancelled && !wasStopped
 
-                        val fullLog = executionLogs[workflow.id]?.toString() ?: ""
+                        val logFileName = executionLogs[workflow.id]?.file?.name
                         val hasActiveExecutions = unregisterExecution(workflow.id, executionInstanceId)
                         stoppedWorkflows.remove(executionInstanceId)
 
                         if (!hasActiveExecutions) {
-                            executionLogs.remove(workflow.id)
+                            closeExecutionLog(workflow.id)
                         }
 
                         if (!wasFailureHandled) {
@@ -300,7 +327,7 @@ object WorkflowExecutor {
                                     ExecutionState.Cancelled(
                                         workflowId = workflow.id,
                                         executionInstanceId = executionInstanceId,
-                                        detailedLog = fullLog
+                                        logFile = logFileName
                                     )
                                 )
                             } else if (wasCancelled) {
@@ -308,7 +335,7 @@ object WorkflowExecutor {
                                     ExecutionState.Cancelled(
                                         workflowId = workflow.id,
                                         executionInstanceId = executionInstanceId,
-                                        detailedLog = fullLog
+                                        logFile = logFileName
                                     )
                                 )
                             } else {
@@ -317,7 +344,7 @@ object WorkflowExecutor {
                                     ExecutionState.Finished(
                                         workflowId = workflow.id,
                                         executionInstanceId = executionInstanceId,
-                                        detailedLog = fullLog
+                                        logFile = logFileName
                                     )
                                 )
                             }
@@ -548,7 +575,7 @@ object WorkflowExecutor {
                 ExecutionResult.Failure("参数解析失败", message)
             }
 
-            // 使用本地 DebugLogger，它会自动记录到 detailedLog
+            // 使用本地 DebugLogger，它会自动记录到本次执行的日志文件
             DebugLogger.d("WorkflowExecutor", "[${workflow.name}][#${pc + 1}] -> 执行: ${module.metadata.name}")
 
             // --- 错误处理与重试逻辑 ---
@@ -659,21 +686,21 @@ object WorkflowExecutor {
                             DebugLogger.e("WorkflowExecutor", "显示错误弹窗失败", e)
                         }
 
-                        // 获取完整日志并广播失败状态
-                        val fullLog = executionLogs[initialContext.workflowStack.first()]?.toString() ?: ""
+                        // 获取本次执行的日志文件并广播失败状态
+                        val logFileName = executionLogs[initialContext.workflowStack.first()]?.file?.name
 
                         val hasActiveExecutions = unregisterExecution(workflow.id, executionInstanceId)
                         failedExecutions[executionInstanceId] = true
                         stoppedWorkflows.remove(executionInstanceId)
                         if (!hasActiveExecutions) {
-                            executionLogs.remove(workflow.id)
+                            closeExecutionLog(workflow.id)
                         }
                         ExecutionStateBus.postState(
                             ExecutionState.Failure(
                                 workflowId = workflow.id,
                                 executionInstanceId = executionInstanceId,
                                 stepIndex = pc,
-                                detailedLog = fullLog
+                                logFile = logFileName
                             )
                         )
                         return null

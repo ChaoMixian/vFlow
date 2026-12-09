@@ -3,11 +3,14 @@ package com.chaomixian.vflow.core.logging
 
 import android.content.Context
 import android.os.Parcelable
+import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.ui.main.MainActivity
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.parcelize.Parcelize
 import androidx.core.content.edit
+import java.io.File
+import java.io.RandomAccessFile
 
 // 定义日志条目的数据结构
 @Parcelize
@@ -17,9 +20,12 @@ data class LogEntry(
     val timestamp: Long,
     val status: LogStatus,
     val message: String? = null,
+    // 遗留字段：旧版本将完整详细日志整串存在这里，会把 SharedPreferences 撑到数十 MB 并在
+    // 全量 Gson 序列化时 OOM。新数据只写 logFile 指向的磁盘文件，此字段仅为读取旧数据保留。
     val detailedLog: String? = null,
     val messageKey: LogMessageKey? = null,
-    val messageArgs: List<String> = emptyList()
+    val messageArgs: List<String> = emptyList(),
+    val logFile: String? = null
 ) : Parcelable {
     fun resolveMessage(context: Context): String? {
         return LogMessageFormatter.resolve(this) { resId, formatArgs ->
@@ -51,11 +57,19 @@ enum class LogMessageKey {
 /**
  * 日志管理器，负责持久化存储和检索工作流执行日志。
  * 同时作为全局 ApplicationContext 的持有者供模块使用。
+ *
+ * 详细日志（detailedLog）以独立文件形式存放于 [StorageManager.logsDir]，
+ * 由 WorkflowExecutor 在执行期间流式写入；SharedPreferences 中只保存
+ * 文件名等轻量元数据，确保任何内存分配都与日志总量无关。
  */
 object LogManager {
     private const val PREFS_NAME = MainActivity.LOG_PREFS_NAME
     private const val LOGS_KEY = "execution_logs"
     private const val MAX_LOGS = 50 // 最多保存50条日志
+    // 查看详情时从文件尾部最多读取的字节数，防止超大日志一次性载入内存
+    private const val MAX_READ_TAIL_BYTES = 256 * 1024
+    // 本模块管理的日志文件名前缀，清理时只删除以此开头的文件
+    internal const val LOG_FILE_PREFIX = "exec_"
 
     // 公开 applicationContext 供其他模块（如动态权限检查）使用
     lateinit var applicationContext: Context
@@ -65,6 +79,7 @@ object LogManager {
 
     fun initialize(appContext: Context) {
         applicationContext = appContext
+        migrateLegacyDetailedLogs()
     }
 
     /**
@@ -74,9 +89,12 @@ object LogManager {
     fun addLog(entry: LogEntry) {
         val logs = getLogs().toMutableList()
         logs.add(0, entry) // 添加到列表顶部
-        // 保持列表大小不超过 MAX_LOGS
-        val trimmedLogs = if (logs.size > MAX_LOGS) logs.subList(0, MAX_LOGS) else logs
-        saveLogs(trimmedLogs)
+        // 保持列表大小不超过 MAX_LOGS，被裁剪条目的日志文件一并删除
+        if (logs.size > MAX_LOGS) {
+            logs.subList(MAX_LOGS, logs.size).forEach(::deleteLogFile)
+            logs.subList(MAX_LOGS, logs.size).clear()
+        }
+        saveLogs(logs)
     }
 
     /**
@@ -98,13 +116,80 @@ object LogManager {
     fun deleteLog(entry: LogEntry) {
         val logs = getLogs().toMutableList()
         if (logs.remove(entry)) {
+            deleteLogFile(entry)
             saveLogs(logs)
         }
     }
 
     @Synchronized
     fun clearLogs() {
+        getLogs().forEach(::deleteLogFile)
         saveLogs(emptyList())
+    }
+
+    /**
+     * 为一次执行生成新的日志文件名（文件位于 [StorageManager.logsDir]）。
+     */
+    fun newLogFileName(workflowId: String, timestamp: Long): String =
+        "${LOG_FILE_PREFIX}${Integer.toUnsignedString(workflowId.hashCode())}_$timestamp.log"
+
+    /**
+     * 读取一条日志的详细内容（按需从文件尾部加载，内存占用有上界）。
+     * 无文件或内容为空时返回 null。
+     */
+    fun getDetailedLog(entry: LogEntry): String? {
+        return readLogTail(entry.logFile).takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 读取执行日志文件的尾部内容；fileName 为空或文件缺失时返回空串。
+     */
+    fun readLogTail(fileName: String?): String {
+        if (fileName == null) return ""
+        return try {
+            val file = File(StorageManager.logsDir, fileName)
+            if (!file.exists()) "" else readTail(file)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    private fun readTail(file: File): String {
+        if (file.length() <= MAX_READ_TAIL_BYTES) return file.readText()
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(file.length() - MAX_READ_TAIL_BYTES)
+            val bytes = ByteArray(MAX_READ_TAIL_BYTES)
+            raf.readFully(bytes)
+            return "……（内容过长，仅显示末尾部分）\n" + String(bytes, Charsets.UTF_8)
+        }
+    }
+
+    private fun deleteLogFile(entry: LogEntry) {
+        val name = entry.logFile ?: return
+        if (!name.startsWith(LOG_FILE_PREFIX)) return // 只清理本模块管理的文件
+        runCatching { File(StorageManager.logsDir, name).delete() }
+    }
+
+    /**
+     * 旧版本的详细日志整串内嵌在 SharedPreferences 中，首次初始化时导出为独立文件，
+     * 避免遗留的大字符串继续参与每次的全量序列化。
+     */
+    private fun migrateLegacyDetailedLogs() {
+        runCatching {
+            val logs = getLogs()
+            if (logs.none { !it.detailedLog.isNullOrEmpty() }) return
+            val migrated = logs.map { entry ->
+                val detail = entry.detailedLog
+                if (detail.isNullOrEmpty()) {
+                    entry
+                } else {
+                    val name = newLogFileName(entry.workflowId, entry.timestamp)
+                    File(StorageManager.logsDir, name).writeText(detail)
+                    entry.copy(detailedLog = null, logFile = name)
+                }
+            }
+            saveLogs(migrated)
+        }
     }
 
     private fun saveLogs(logs: List<LogEntry>) {
@@ -144,7 +229,8 @@ object LogManager {
                 message = entry.message,
                 detailedLog = entry.detailedLog,
                 messageKey = entry.messageKey,
-                messageArgs = entry.messageArgs
+                messageArgs = entry.messageArgs,
+                logFile = entry.logFile
             )
         }.getOrNull()
     }
