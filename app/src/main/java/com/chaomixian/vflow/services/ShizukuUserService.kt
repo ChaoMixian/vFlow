@@ -15,8 +15,6 @@ import android.os.Process
 import android.view.Surface
 import com.chaomixian.vflow.core.logging.DebugLogger
 import kotlinx.coroutines.*
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -36,13 +34,10 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
         private const val RESULT_EXIT_CODE = "exitCode"
         private const val RESULT_SUCCESS = "success"
         private const val SHELL_PACKAGE_NAME = "com.android.shell"
+        // Legacy transactions still return the output as a String inside the Binder reply.
+        private const val LEGACY_REPLY_MAX_CHARS = 384 * 1024
+        private val shellRunner = androidShellProcessRunner()
     }
-
-    private data class ShellExecResult(
-        val output: String,
-        val exitCode: Int,
-        val success: Boolean
-    )
 
     init {
         DebugLogger.d(TAG, "ShellService 实例被创建")
@@ -59,11 +54,11 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
     }
 
     override fun exec(command: String?): String {
-        return execWithStructuredResult(command).output
+        return execForLegacyReply(command).output
     }
 
     override fun execWithResult(command: String?): Bundle {
-        val result = execWithStructuredResult(command)
+        val result = execForLegacyReply(command)
         return Bundle().apply {
             putString(RESULT_OUTPUT, result.output)
             putInt(RESULT_EXIT_CODE, result.exitCode)
@@ -71,12 +66,24 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
         }
     }
 
-    private fun execWithStructuredResult(command: String?): ShellExecResult {
+    override fun execWithLargeResult(command: String?): ShizukuShellResult =
+        ShizukuShellResult(execWithStructuredResult(command))
+
+    private fun execForLegacyReply(command: String?): ShellManager.ShellCommandResult {
+        val result = execWithStructuredResult(command)
+        if (result.output.length <= LEGACY_REPLY_MAX_CHARS) return result
+        return result.copy(
+            output = "Error: Shell output exceeded the legacy Binder reply limit",
+            success = false
+        )
+    }
+
+    private fun execWithStructuredResult(command: String?): ShellManager.ShellCommandResult {
         DebugLogger.d(TAG, "收到命令执行请求: $command")
 
         if (command.isNullOrBlank()) {
             DebugLogger.w(TAG, "命令为空")
-            return ShellExecResult(
+            return ShellManager.ShellCommandResult(
                 output = "Error: Empty command",
                 exitCode = -1,
                 success = false
@@ -86,45 +93,15 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
         return try {
             DebugLogger.d(TAG, "开始执行命令: $command")
 
-            // 使用 sh -c 执行命令，这样可以处理管道、重定向等复杂命令
-            val processBuilder = ProcessBuilder("sh", "-c", command)
-            processBuilder.redirectErrorStream(false)  // 分别处理 stdout 和 stderr
-
-            val process = processBuilder.start()
-
-            // 读取输出
-            val stdout = readStream(process.inputStream)
-            val stderr = readStream(process.errorStream)
-
-            // 等待进程完成
-            val exitCode = process.waitFor()
-
-            DebugLogger.d(TAG, "命令执行完成: exitCode=$exitCode, stdout长度=${stdout.length}, stderr长度=${stderr.length}")
-
-            // 根据退出码返回结果
-            when {
-                exitCode == 0 -> {
-                    ShellExecResult(
-                        output = if (stdout.isNotEmpty()) stdout else "Command executed successfully",
-                        exitCode = exitCode,
-                        success = true
-                    )
-                }
-                stderr.isNotEmpty() -> ShellExecResult(
-                    output = "Error (code $exitCode): $stderr",
-                    exitCode = exitCode,
-                    success = false
-                )
-                else -> ShellExecResult(
-                    output = "Error (code $exitCode): Command failed with no error message",
-                    exitCode = exitCode,
-                    success = false
-                )
-            }
+            val result = shellRunner.run(start = {
+                ProcessBuilder(supervisedShellCommand("sh", "-c", command)).start()
+            })
+            DebugLogger.d(TAG, "命令执行完成: exitCode=${result.exitCode}, stdout长度=${result.stdout.length}, stderr长度=${result.stderr.length}")
+            result.asShizukuResult()
         } catch (e: SecurityException) {
             val errorMsg = "Permission denied: ${e.message}"
             DebugLogger.e(TAG, errorMsg, e)
-            ShellExecResult(
+            ShellManager.ShellCommandResult(
                 output = errorMsg,
                 exitCode = -1,
                 success = false
@@ -132,7 +109,7 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
         } catch (e: Exception) {
             val errorMsg = "Exception: ${e.message}"
             DebugLogger.e(TAG, errorMsg, e)
-            ShellExecResult(
+            ShellManager.ShellCommandResult(
                 output = errorMsg,
                 exitCode = -1,
                 success = false
@@ -289,28 +266,6 @@ class ShizukuUserService(private val context: Context) : IShizukuUserService.Stu
             } catch (e: Exception) {
                 DebugLogger.e(TAG, "销毁虚拟屏幕异常", e)
             }
-        }
-    }
-
-    /**
-     * 读取输入流内容
-     */
-    private fun readStream(inputStream: java.io.InputStream): String {
-        return try {
-            val result = StringBuilder()
-            BufferedReader(InputStreamReader(inputStream, "UTF-8")).use { reader ->
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    if (result.isNotEmpty()) {
-                        result.append('\n')
-                    }
-                    result.append(line)
-                }
-            }
-            result.toString()
-        } catch (e: Exception) {
-            DebugLogger.e(TAG, "读取流时发生异常", e)
-            "Error reading stream: ${e.message}"
         }
     }
 
