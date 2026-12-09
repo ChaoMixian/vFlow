@@ -7,12 +7,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.module.CustomEditorViewHolder
 import com.chaomixian.vflow.core.module.ModuleUIProvider
-import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.core.workflow.model.ActionStep
+import com.chaomixian.vflow.core.workflow.module.triggers.handlers.GKDSubscriptionLoader
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.io.File
 
 class GKDTriggerViewHolder(
@@ -46,7 +50,7 @@ class GKDTriggerUIProvider : ModuleUIProvider {
         )
 
         // 显示规则目录
-        val rulesDir = File(StorageManager.tempDir, "gkd_rules")
+        val rulesDir = GKDSubscriptionLoader.rulesDirectory
         holder.rulesDirPath.text = context.getString(R.string.gkd_rules_dir_hint, rulesDir.absolutePath)
 
         // 恢复状态
@@ -66,54 +70,29 @@ class GKDTriggerUIProvider : ModuleUIProvider {
                 return@setOnClickListener
             }
 
+            val scope = view.findViewTreeLifecycleOwner()?.lifecycleScope ?: return@setOnClickListener
             holder.downloadButton.isEnabled = false
             holder.downloadButton.text = context.getString(R.string.gkd_downloading)
 
-            // 异步下载
-            Thread {
+            scope.launch {
                 try {
-                    val client = okhttp3.OkHttpClient.Builder().build()
-                    val request = okhttp3.Request.Builder().url(url).build()
-                    val response = client.newCall(request).execute()
-
-                    if (response.isSuccessful) {
-                        val body = response.body?.string()
-                        if (body != null && body.isNotEmpty()) {
-                            // 确保目录存在
-                            if (!rulesDir.exists()) {
-                                rulesDir.mkdirs()
-                            }
-                            val fileName = url.substringAfterLast("/").ifEmpty { "subscription_${System.currentTimeMillis()}.json" }
-                            val destFile = File(rulesDir, fileName)
-                            destFile.writeText(body)
-
-                            // 更新文件输入框
-                            val finalFileName = fileName
-                            view.post {
-                                holder.fileInput.setText(finalFileName)
-                                onParametersChanged()
-                                holder.downloadButton.text = context.getString(R.string.gkd_download_success)
-                            }
-                        } else {
-                            view.post {
-                                holder.downloadButton.text = context.getString(R.string.gkd_download_empty)
-                            }
-                        }
-                    } else {
-                        view.post {
-                            holder.downloadButton.text = context.getString(R.string.gkd_download_failed, response.code)
-                        }
-                    }
+                    val fileName = url.substringAfterLast("/").ifEmpty { "subscription_${System.currentTimeMillis()}.json" }
+                    GKDSubscriptionLoader.downloadToFile(url, File(rulesDir, fileName))
+                    holder.fileInput.setText(fileName)
+                    onParametersChanged()
+                    holder.downloadButton.text = context.getString(R.string.gkd_download_success)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: GKDSubscriptionLoader.EmptyResponse) {
+                    holder.downloadButton.text = context.getString(R.string.gkd_download_empty)
+                } catch (e: GKDSubscriptionLoader.HttpFailure) {
+                    holder.downloadButton.text = context.getString(R.string.gkd_download_failed, e.statusCode)
                 } catch (e: Exception) {
-                    view.post {
-                        holder.downloadButton.text = context.getString(R.string.gkd_download_error, e.message)
-                    }
+                    holder.downloadButton.text = context.getString(R.string.gkd_download_error, e.message)
                 } finally {
-                    view.post {
-                        holder.downloadButton.isEnabled = true
-                    }
+                    holder.downloadButton.isEnabled = true
                 }
-            }.start()
+            }
         }
 
         return holder
