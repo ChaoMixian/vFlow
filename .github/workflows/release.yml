@@ -3,16 +3,41 @@ name: Android Release
 on:
   push:
     branches:
-      - "**"
+      - master
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  guard:
+    name: Verify trusted release ref
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require ChaoMixian/vFlow on refs/heads/master
+        shell: bash
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "${REPOSITORY}" != "ChaoMixian/vFlow" || "${REF}" != "refs/heads/master" ]]; then
+            echo "::error::Refusing privileged release for repository=${REPOSITORY} ref=${REF} event=${EVENT_NAME}."
+            exit 1
+          fi
+          echo "Trusted release target: ${REPOSITORY}@${REF}"
+
   build-and-release:
     name: Build and publish APKs
+    needs: guard
+    if: >-
+      github.repository == 'ChaoMixian/vFlow' &&
+      github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: write
