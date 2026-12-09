@@ -63,8 +63,8 @@ class ExecutionHandler(
             return rateLimitResponse(rateLimitResult)
         }
 
-        val request = parseRequestBody(session, ExecuteWorkflowRequest::class.java)
-            ?: ExecuteWorkflowRequest()
+        // 只有空请求体使用默认参数，读取或解析失败交给 API 公共错误处理。
+        val request = parseRequestBody(session, ExecuteWorkflowRequest::class.java) ?: ExecuteWorkflowRequest()
 
         try {
             val detail = deps.executionManager.executeWorkflow(

@@ -2,8 +2,19 @@ package com.chaomixian.vflow.api.handler
 
 import com.chaomixian.vflow.api.auth.RateLimiter
 import com.google.gson.Gson
+import com.google.gson.JsonParseException
+import com.google.gson.Strictness
 import fi.iki.elonen.NanoHTTPD
-import java.io.BufferedReader
+import fi.iki.elonen.NanoHTTPD.Response.Status
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+
+internal const val MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
+
+internal class RequestBodyException(val status: Status, message: String) : RuntimeException(message)
 
 /**
  * 基础Handler
@@ -13,32 +24,53 @@ abstract class BaseHandler(
     protected val rateLimiter: RateLimiter,
     protected val gson: Gson
 ) {
+    private val requestBodyGson = gson.newBuilder().setStrictness(Strictness.STRICT).create()
 
     /**
-     * 从请求中读取Body
+     * 按 Content-Length 读取请求体，保留连接中后续请求的数据。
      */
-    protected fun readBody(session: NanoHTTPD.IHTTPSession): String? {
+    private fun readBody(session: NanoHTTPD.IHTTPSession): String? {
+        val headers = session.headers
+        if ("transfer-encoding" in headers) {
+            throw RequestBodyException(Status.BAD_REQUEST, "Unsupported Transfer-Encoding")
+        }
+
+        val length = headers["content-length"] ?: return null
+        if (length.isEmpty() || length.any { it !in '0'..'9' }) {
+            throw RequestBodyException(Status.BAD_REQUEST, "Invalid Content-Length")
+        }
+        val contentLength = length.toLongOrNull()
+        if (contentLength == null || contentLength > MAX_REQUEST_BODY_BYTES) {
+            throw RequestBodyException(Status.PAYLOAD_TOO_LARGE, "Request body exceeds $MAX_REQUEST_BODY_BYTES bytes")
+        }
+        if (contentLength == 0L) return null
+
+        val body = ByteArray(contentLength.toInt())
+        try {
+            DataInputStream(session.inputStream).readFully(body)
+        } catch (e: EOFException) {
+            throw RequestBodyException(Status.BAD_REQUEST, "Truncated request body")
+        } catch (e: IOException) {
+            throw RequestBodyException(Status.BAD_REQUEST, "Failed to read request body")
+        }
+
         return try {
-            val contentLength = session.headers["content-length"]?.toIntOrNull() ?: return null
-            val buffer = CharArray(contentLength)
-            val reader = BufferedReader(session.inputStream.reader())
-            reader.read(buffer)
-            String(buffer)
-        } catch (e: Exception) {
-            null
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString()
+        } catch (e: CharacterCodingException) {
+            throw RequestBodyException(Status.BAD_REQUEST, "Invalid UTF-8 request body")
         }
     }
 
     /**
-     * 解析JSON请求体
+     * 解析 JSON 请求体。只有空请求体返回 null。
      */
     protected fun <T> parseRequestBody(session: NanoHTTPD.IHTTPSession, clazz: Class<T>): T? {
         val body = readBody(session) ?: return null
         return try {
-            gson.fromJson(body, clazz)
-        } catch (e: Exception) {
-            null
-        }
+            requestBodyGson.fromJson(body, clazz)
+        } catch (e: JsonParseException) {
+            throw RequestBodyException(Status.BAD_REQUEST, "Invalid request body")
+        } ?: throw RequestBodyException(Status.BAD_REQUEST, "Invalid request body")
     }
 
     /**

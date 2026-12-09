@@ -125,6 +125,15 @@ class ApiServer(
             // 添加CORS头
             addCorsHeaders(response)
 
+        } catch (e: RequestBodyException) {
+            val response = newFixedLengthResponse(
+                e.status,
+                "application/json",
+                gson.toJson(mapOf("code" to e.status.requestStatus, "message" to e.message))
+            )
+            // 拒绝请求后，连接中可能还有未读取的请求体。
+            response.closeConnection(true)
+            addCorsHeaders(response)
         } catch (e: Exception) {
             e.printStackTrace()
             newFixedLengthResponse(
