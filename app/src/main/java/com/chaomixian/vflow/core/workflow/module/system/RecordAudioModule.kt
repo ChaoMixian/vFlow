@@ -3,9 +3,12 @@
 package com.chaomixian.vflow.core.workflow.module.system
 
 import android.content.Context
+import android.hardware.camera2.CameraAccessException
+import android.media.MediaScannerConnection
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.execution.ExecutionContext
 import com.chaomixian.vflow.core.execution.VariableResolver
@@ -18,7 +21,6 @@ import com.chaomixian.vflow.core.types.complex.VFile
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.permissions.PermissionManager
-import com.chaomixian.vflow.ui.workflow_editor.PillUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -161,6 +163,21 @@ class RecordAudioModule : BaseModule() {
         return context.getString(R.string.summary_vflow_device_record_audio, duration)
     }
 
+    private fun mediaScanExcludedRoots(context: Context): List<File> = buildList {
+        addAll(
+            listOfNotNull(
+                context.filesDir,
+                context.cacheDir,
+                context.noBackupFilesDir,
+                context.getExternalFilesDir(null),
+                context.getExternalCacheDir()
+            )
+        )
+        runCatching {
+            add(File(Environment.getExternalStorageDirectory(), "Android/data"))
+        }
+    }
+
     override suspend fun execute(
         context: ExecutionContext,
         onProgress: suspend (ProgressUpdate) -> Unit
@@ -172,26 +189,38 @@ class RecordAudioModule : BaseModule() {
         val durationSeconds = durationRaw.coerceIn(0.5, 3600.0)
         val durationMs = (durationSeconds * 1000).toLong()
 
-        val audioSourceStr = inputs.normalizeEnumValue("audio_source", context.getVariableAsString("audio_source", SOURCE_MIC)) ?: SOURCE_MIC
-        val audioFormatStr = inputs.normalizeEnumValue("audio_format", context.getVariableAsString("audio_format", FORMAT_M4A)) ?: FORMAT_M4A
+        val audioSourceStr = inputs.normalizeEnumValueOrNull("audio_source", context.getVariableAsString("audio_source", SOURCE_MIC))
+            ?: return@withContext ExecutionResult.Failure(
+                "音频源参数无效",
+                "不支持音频源取值「${context.getVariableAsString("audio_source", "")}」，可选值：${SOURCE_OPTIONS.joinToString()}。"
+            )
+        val audioFormatStr = inputs.normalizeEnumValueOrNull("audio_format", context.getVariableAsString("audio_format", FORMAT_M4A))
+            ?: return@withContext ExecutionResult.Failure(
+                "音频格式参数无效",
+                "不支持音频格式取值「${context.getVariableAsString("audio_format", "")}」，可选值：${FORMAT_OPTIONS.joinToString()}。"
+            )
         val customSavePathRaw = VariableResolver.resolve(context.getVariableAsString("save_path", ""), context).trim()
 
         val fileExtension = if (audioFormatStr == FORMAT_3GP) "3gp" else "m4a"
         val mimeType = if (audioFormatStr == FORMAT_3GP) "audio/3gpp" else "audio/mp4"
 
-        val targetFile = if (customSavePathRaw.isNotEmpty()) {
-            val file = File(customSavePathRaw)
-            if (customSavePathRaw.endsWith("/") || file.isDirectory) {
-                file.mkdirs()
-                File(file, "recording_${System.currentTimeMillis()}.$fileExtension")
-            } else {
-                file.parentFile?.mkdirs()
-                file
-            }
-        } else {
-            val workDir = context.workDir
-            workDir.mkdirs()
-            File(workDir, "recording_${System.currentTimeMillis()}.$fileExtension")
+        val generatedName = "recording_${System.currentTimeMillis()}.$fileExtension"
+        val targetFile = when (val target = DeviceMediaSupport.resolveSaveTarget(
+            rawPath = customSavePathRaw,
+            defaultDir = context.workDir,
+            defaultFileName = generatedName
+        )) {
+            is DeviceMediaSupport.SaveTarget.FileTarget -> target.file
+            is DeviceMediaSupport.SaveTarget.Invalid -> return@withContext ExecutionResult.Failure(
+                "保存路径无效",
+                target.reason
+            )
+        }
+
+        val audioSource = when (audioSourceStr) {
+            SOURCE_CAMCORDER -> MediaRecorder.AudioSource.CAMCORDER
+            SOURCE_VOICE_RECOGNITION -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+            else -> MediaRecorder.AudioSource.MIC
         }
 
         val recorder: MediaRecorder = try {
@@ -201,15 +230,24 @@ class RecordAudioModule : BaseModule() {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
             }
+        } catch (e: SecurityException) {
+            return@withContext ExecutionResult.Failure(
+                "初始化录音器失败",
+                DeviceCaptureMessages.microphoneFailure(classifyDeviceAccessError(e), e.message)
+            )
         } catch (e: Exception) {
-            return@withContext ExecutionResult.Failure("初始化录音器失败", e.localizedMessage ?: "无法创建 MediaRecorder 实例。")
+            return@withContext ExecutionResult.Failure(
+                "初始化录音器失败",
+                e.localizedMessage ?: "无法创建 MediaRecorder 实例。"
+            )
         }
 
-        val audioSource = when (audioSourceStr) {
-            SOURCE_CAMCORDER -> MediaRecorder.AudioSource.CAMCORDER
-            SOURCE_VOICE_RECOGNITION -> MediaRecorder.AudioSource.VOICE_RECOGNITION
-            else -> MediaRecorder.AudioSource.MIC
-        }
+        // stop/reset/release 只执行一次，异常或取消路径都不会二次释放。
+        val shutdown = OneShotRecorderShutdown(
+            stop = { recorder.stop() },
+            reset = { recorder.reset() },
+            release = { recorder.release() }
+        )
 
         try {
             recorder.setAudioSource(audioSource)
@@ -225,10 +263,24 @@ class RecordAudioModule : BaseModule() {
             recorder.setOutputFile(targetFile.absolutePath)
             recorder.prepare()
             recorder.start()
+        } catch (e: SecurityException) {
+            shutdown.shutdown()
+            return@withContext ExecutionResult.Failure(
+                "录音权限被拒绝",
+                DeviceCaptureMessages.microphoneFailure(classifyDeviceAccessError(e), e.message)
+            )
+        } catch (e: CameraAccessException) {
+            shutdown.shutdown()
+            return@withContext ExecutionResult.Failure(
+                "启动录音失败",
+                DeviceCaptureMessages.microphoneFailure(classifyDeviceAccessError(e), e.message)
+            )
         } catch (e: Exception) {
-            try { recorder.reset() } catch (_: Exception) {}
-            try { recorder.release() } catch (_: Exception) {}
-            return@withContext ExecutionResult.Failure("启动录音失败", e.localizedMessage ?: "配置或启动 MediaRecorder 失败。")
+            shutdown.shutdown()
+            return@withContext ExecutionResult.Failure(
+                "启动录音失败",
+                DeviceCaptureMessages.microphoneFailure(classifyDeviceAccessError(e), e.message)
+            )
         }
 
         val startTime = System.currentTimeMillis()
@@ -237,10 +289,10 @@ class RecordAudioModule : BaseModule() {
         try {
             val updateIntervalMs = 500L
             var elapsedMs = 0L
+            val totalSeconds = ((durationMs + 999) / 1000).toInt()
 
             while (elapsedMs < durationMs) {
-                val currentSeconds = (elapsedMs / 1000).toInt() + 1
-                val totalSeconds = (durationMs / 1000).toInt()
+                val currentSeconds = ((elapsedMs / 1000).toInt() + 1).coerceAtMost(totalSeconds)
                 onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_device_record_audio_recording, currentSeconds, totalSeconds)))
 
                 val sleepTime = minOf(updateIntervalMs, durationMs - elapsedMs)
@@ -248,17 +300,7 @@ class RecordAudioModule : BaseModule() {
                 elapsedMs = System.currentTimeMillis() - startTime
             }
         } finally {
-            try {
-                recorder.stop()
-            } catch (e: Exception) {
-                // Ignore stop exceptions if cancelled or stopped early
-            }
-            try {
-                recorder.reset()
-            } catch (_: Exception) {}
-            try {
-                recorder.release()
-            } catch (_: Exception) {}
+            shutdown.shutdown()
             actualDurationSeconds = (System.currentTimeMillis() - startTime) / 1000.0
         }
 
@@ -266,9 +308,9 @@ class RecordAudioModule : BaseModule() {
             return@withContext ExecutionResult.Failure("录音失败", "录音文件为空或未成功生成。")
         }
 
-        if (customSavePathRaw.isNotEmpty() && !customSavePathRaw.contains("/.") && !customSavePathRaw.contains("/Android/data/")) {
+        if (DeviceMediaSupport.shouldRequestMediaScan(targetFile, mediaScanExcludedRoots(appContext))) {
             try {
-                android.media.MediaScannerConnection.scanFile(appContext, arrayOf(targetFile.absolutePath), arrayOf(mimeType), null)
+                MediaScannerConnection.scanFile(appContext, arrayOf(targetFile.absolutePath), arrayOf(mimeType), null)
             } catch (_: Exception) {}
         }
 

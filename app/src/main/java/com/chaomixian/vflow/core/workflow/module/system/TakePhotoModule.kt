@@ -6,7 +6,9 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.*
 import android.media.ImageReader
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
@@ -23,7 +25,7 @@ import com.chaomixian.vflow.core.types.complex.VImage
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.permissions.PermissionManager
-import com.chaomixian.vflow.ui.workflow_editor.PillUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -188,7 +190,7 @@ class TakePhotoModule : BaseModule() {
     )
 
     override fun getSummary(context: Context, step: ActionStep): CharSequence {
-        val camera = step.parameters["camera"] as? String ?: CAMERA_BACK
+        val camera = getInputs().normalizeEnumValue("camera", step.parameters["camera"] as? String) ?: CAMERA_BACK
         val cameraLabel = if (camera == CAMERA_FRONT) {
             context.getString(R.string.option_vflow_device_take_photo_camera_front)
         } else {
@@ -203,25 +205,31 @@ class TakePhotoModule : BaseModule() {
     ): ExecutionResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val inputs = getInputs()
-        val cameraFacing = inputs.normalizeEnumValue("camera", context.getVariableAsString("camera", CAMERA_BACK)) ?: CAMERA_BACK
-        val flashMode = inputs.normalizeEnumValue("flash", context.getVariableAsString("flash", FLASH_OFF)) ?: FLASH_OFF
+        val cameraFacing = inputs.normalizeEnumValueOrNull("camera", context.getVariableAsString("camera", CAMERA_BACK))
+            ?: return@withContext ExecutionResult.Failure(
+                "摄像头参数无效",
+                "不支持摄像头取值「${context.getVariableAsString("camera", "")}」，可选值：${CAMERA_OPTIONS.joinToString()}。"
+            )
+        val flashMode = inputs.normalizeEnumValueOrNull("flash", context.getVariableAsString("flash", FLASH_OFF))
+            ?: return@withContext ExecutionResult.Failure(
+                "闪光灯参数无效",
+                "不支持闪光灯取值「${context.getVariableAsString("flash", "")}」，可选值：${FLASH_OPTIONS.joinToString()}。"
+            )
         val qualityRaw = context.getVariableAsNumber("quality") ?: 95.0
         val quality = qualityRaw.toInt().coerceIn(10, 100)
         val customSavePathRaw = VariableResolver.resolve(context.getVariableAsString("save_path", ""), context).trim()
 
-        val targetFile = if (customSavePathRaw.isNotEmpty()) {
-            val file = File(customSavePathRaw)
-            if (customSavePathRaw.endsWith("/") || file.isDirectory) {
-                file.mkdirs()
-                File(file, "photo_${System.currentTimeMillis()}.jpg")
-            } else {
-                file.parentFile?.mkdirs()
-                file
-            }
-        } else {
-            val workDir = context.workDir
-            workDir.mkdirs()
-            File(workDir, "photo_${System.currentTimeMillis()}.jpg")
+        val generatedName = "photo_${System.currentTimeMillis()}.jpg"
+        val targetFile = when (val target = DeviceMediaSupport.resolveSaveTarget(
+            rawPath = customSavePathRaw,
+            defaultDir = context.workDir,
+            defaultFileName = generatedName
+        )) {
+            is DeviceMediaSupport.SaveTarget.FileTarget -> target.file
+            is DeviceMediaSupport.SaveTarget.Invalid -> return@withContext ExecutionResult.Failure(
+                "保存路径无效",
+                target.reason
+            )
         }
 
         val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
@@ -229,22 +237,42 @@ class TakePhotoModule : BaseModule() {
 
         onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_device_take_photo_opening)))
 
+        val lensLabel = if (cameraFacing == CAMERA_FRONT) "前置" else "后置"
         val targetLensFacing = if (cameraFacing == CAMERA_FRONT) {
             CameraCharacteristics.LENS_FACING_FRONT
         } else {
             CameraCharacteristics.LENS_FACING_BACK
         }
 
-        val cameraId = findCameraId(cameraManager, targetLensFacing)
-            ?: return@withContext ExecutionResult.Failure(
-                "未找到指定摄像头",
-                "设备上未找到 ${if (cameraFacing == CAMERA_FRONT) "前置" else "后置"} 摄像头。"
+        val cameraId = try {
+            findCameraId(cameraManager, targetLensFacing)
+        } catch (e: SecurityException) {
+            return@withContext ExecutionResult.Failure(
+                "无法访问摄像头",
+                DeviceCaptureMessages.cameraFailure(classifyDeviceAccessError(e), lensLabel, e.message)
             )
+        } catch (e: CameraAccessException) {
+            return@withContext ExecutionResult.Failure(
+                "无法访问摄像头",
+                DeviceCaptureMessages.cameraFailure(classifyDeviceAccessError(e), lensLabel, e.message)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@withContext ExecutionResult.Failure(
+                "无法访问摄像头",
+                DeviceCaptureMessages.cameraFailure(classifyDeviceAccessError(e), lensLabel, e.message)
+            )
+        }
+        val resolvedCameraId = cameraId ?: return@withContext ExecutionResult.Failure(
+            "未找到指定摄像头",
+            "设备上未找到${lensLabel}摄像头，不会使用其它朝向的摄像头替代。"
+        )
 
         val captureResult = withTimeoutOrNull(15000L) {
             performHeadlessCapture(
                 cameraManager = cameraManager,
-                cameraId = cameraId,
+                cameraId = resolvedCameraId,
                 flashMode = flashMode,
                 quality = quality,
                 targetFile = targetFile,
@@ -254,21 +282,32 @@ class TakePhotoModule : BaseModule() {
         }
 
         if (captureResult == null) {
-            return@withContext ExecutionResult.Failure("拍照超时", "拍照操作在 15 秒内未完成。")
+            return@withContext ExecutionResult.Failure(
+                "拍照超时",
+                "拍照操作在 15 秒内未完成，已释放相机资源。请检查摄像头是否被占用，或应用是否处于后台。"
+            )
         }
 
         if (captureResult.isFailure) {
             val error = captureResult.exceptionOrNull()
-            return@withContext ExecutionResult.Failure("拍照失败", error?.localizedMessage ?: "未知相机错误")
+            val throwable = error ?: Exception("未知相机错误")
+            return@withContext ExecutionResult.Failure(
+                "拍照失败",
+                DeviceCaptureMessages.cameraFailure(
+                    classifyDeviceAccessError(throwable),
+                    lensLabel,
+                    throwable.message
+                )
+            )
         }
 
         if (!targetFile.exists() || targetFile.length() == 0L) {
             return@withContext ExecutionResult.Failure("拍照失败", "生成的图片文件为空或不存在。")
         }
 
-        if (customSavePathRaw.isNotEmpty() && !customSavePathRaw.contains("/.") && !customSavePathRaw.contains("/Android/data/")) {
+        if (DeviceMediaSupport.shouldRequestMediaScan(targetFile, mediaScanExcludedRoots(appContext))) {
             try {
-                android.media.MediaScannerConnection.scanFile(appContext, arrayOf(targetFile.absolutePath), arrayOf("image/jpeg"), null)
+                MediaScannerConnection.scanFile(appContext, arrayOf(targetFile.absolutePath), arrayOf("image/jpeg"), null)
             } catch (_: Exception) {}
         }
 
@@ -287,17 +326,27 @@ class TakePhotoModule : BaseModule() {
     }
 
     private fun findCameraId(cameraManager: CameraManager, desiredLensFacing: Int): String? {
-        try {
-            for (id in cameraManager.cameraIdList) {
-                val characteristics = cameraManager.getCameraCharacteristics(id)
-                val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
-                if (facing == desiredLensFacing) {
-                    return id
-                }
-            }
-            return cameraManager.cameraIdList.firstOrNull()
-        } catch (e: Exception) {
-            return null
+        val cameras = cameraManager.cameraIdList.map { id ->
+            DeviceMediaSupport.CameraFacing(
+                id = id,
+                lensFacing = cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
+            )
+        }
+        return DeviceMediaSupport.findCameraIdForFacing(cameras, desiredLensFacing)
+    }
+
+    private fun mediaScanExcludedRoots(context: Context): List<File> = buildList {
+        addAll(
+            listOfNotNull(
+                context.filesDir,
+                context.cacheDir,
+                context.noBackupFilesDir,
+                context.getExternalFilesDir(null),
+                context.getExternalCacheDir()
+            )
+        )
+        runCatching {
+            add(File(Environment.getExternalStorageDirectory(), "Android/data"))
         }
     }
 
@@ -318,22 +367,25 @@ class TakePhotoModule : BaseModule() {
         var captureSession: CameraCaptureSession? = null
         var imageReader: ImageReader? = null
 
-        fun cleanup() {
-            try { captureSession?.close() } catch (_: Exception) {}
-            try { cameraDevice?.close() } catch (_: Exception) {}
-            try { imageReader?.close() } catch (_: Exception) {}
-            try { handlerThread.quitSafely() } catch (_: Exception) {}
-        }
+        // 超时取消与正常完成可能同时触发，保证资源只释放一次。
+        val cleanup = OneShotCleanup(
+            listOf(
+                { captureSession?.close() },
+                { cameraDevice?.close() },
+                { imageReader?.close() },
+                { handlerThread.quitSafely() }
+            )
+        )
 
         fun safeResumeWith(result: Result<File>) {
             if (isResumed.compareAndSet(false, true)) {
-                cleanup()
+                cleanup.close()
                 continuation.resume(result)
             }
         }
 
         continuation.invokeOnCancellation {
-            cleanup()
+            cleanup.close()
         }
 
         try {
@@ -382,7 +434,8 @@ class TakePhotoModule : BaseModule() {
                                 try {
                                     val captureBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                                         addTarget(reader.surface)
-                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                        val afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                                        set(CaptureRequest.CONTROL_AF_MODE, DeviceMediaSupport.selectAutoFocusMode(afModes))
 
                                         val hasFlash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
                                         if (hasFlash) {
@@ -453,7 +506,8 @@ class TakePhotoModule : BaseModule() {
                     val errorMsg = when (error) {
                         ERROR_CAMERA_IN_USE -> "相机正在被其他应用使用"
                         ERROR_MAX_CAMERAS_IN_USE -> "已达到相机最大并发使用限制"
-                        ERROR_CAMERA_DISABLED -> "相机已被系统禁用"
+                        ERROR_CAMERA_DISABLED ->
+                            "相机已被系统禁用。${DeviceCaptureMessages.BACKGROUND_HINT}"
                         ERROR_CAMERA_DEVICE -> "相机设备发生致命错误"
                         ERROR_CAMERA_SERVICE -> "相机系统服务发生致命错误"
                         else -> "相机错误代码: $error"
