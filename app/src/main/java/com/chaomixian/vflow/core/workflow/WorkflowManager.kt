@@ -6,6 +6,7 @@ import com.chaomixian.vflow.core.types.VObject
 import com.chaomixian.vflow.core.types.serialization.VObjectGsonAdapter
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.core.workflow.model.Workflow
+import com.chaomixian.vflow.core.workflow.model.WorkflowFolder
 import com.chaomixian.vflow.core.workflow.model.WorkflowReentryBehavior
 import com.chaomixian.vflow.core.workflow.module.triggers.AppStartTriggerModule
 import com.chaomixian.vflow.core.workflow.module.triggers.KeyEventTriggerModule
@@ -60,22 +61,39 @@ internal fun normalizedObjectMapList(value: Any?): List<Map<String, Any?>>? {
 }
 
 class WorkflowManager(val context: Context) {
+    private companion object {
+        val writeLock = Any()
+    }
+
     private val prefs = context.getSharedPreferences("vflow_workflows", Context.MODE_PRIVATE)
     private val gson = GsonBuilder()
         .registerTypeHierarchyAdapter(VObject::class.java, VObjectGsonAdapter())
         .create()
 
-    fun saveWorkflow(workflow: Workflow) {
+    fun saveWorkflow(workflow: Workflow) = synchronized(writeLock) {
         val workflows = getAllWorkflows().toMutableList()
         val index = workflows.indexOfFirst { it.id == workflow.id }
         val oldWorkflow = if (index != -1) workflows[index] else null
+        val workflowToSave = prepareWorkflowForSave(workflow)
+
+        if (index != -1) {
+            workflows[index] = workflowToSave
+        } else {
+            workflows.add(workflowToSave)
+        }
+
+        prefs.edit().putString("workflow_list", gson.toJson(workflows)).apply()
+        TriggerServiceProxy.notifyWorkflowChanged(context, workflowToSave, oldWorkflow)
+    }
+
+    private fun prepareWorkflowForSave(workflow: Workflow): Workflow {
         val normalizedWorkflow = normalizeWorkflow(workflow)
         val normalizedVisualWorkflow = normalizedWorkflow.copy(
             cardIconRes = WorkflowVisuals.normalizeIconResName(normalizedWorkflow.cardIconRes),
             cardThemeColor = WorkflowVisuals.normalizeThemeColorHex(normalizedWorkflow.cardThemeColor)
         )
 
-        val workflowToSave = normalizedVisualWorkflow.copy(
+        return normalizedVisualWorkflow.copy(
             modifiedAt = System.currentTimeMillis(),
             version = normalizedVisualWorkflow.version.ifBlank { "1.0.0" },
             vFlowLevel = normalizedVisualWorkflow.vFlowLevel.takeIf { it > 0 } ?: 1,
@@ -88,15 +106,57 @@ class WorkflowManager(val context: Context) {
             maxExecutionTime = normalizedVisualWorkflow.maxExecutionTime,
             reentryBehavior = normalizedVisualWorkflow.reentryBehavior
         )
+    }
 
-        if (index != -1) {
-            workflows[index] = workflowToSave
-        } else {
-            workflows.add(workflowToSave)
+    internal fun readImportSnapshot(): WorkflowImportSnapshot {
+        val records = mutableMapOf<String, JsonElement>()
+        val workflows = readWorkflows { workflow, record -> records.putIfAbsent(workflow.id, record) }
+        return WorkflowImportSnapshot(workflows.distinctBy(Workflow::id).associateBy(Workflow::id), records)
+    }
+
+    internal fun saveImport(
+        plan: WorkflowImportPlan,
+        folders: List<WorkflowFolder>,
+        folderManager: FolderManager,
+        folderNameWithSuffix: (String, Int) -> String,
+        checkActive: () -> Unit,
+        notifyChanged: (Workflow, Workflow?) -> Unit = { workflow, old ->
+            TriggerServiceProxy.notifyWorkflowChanged(context, workflow, old)
         }
+    ): Boolean = synchronized(writeLock) {
+        checkActive()
+        val records = mutableMapOf<String, JsonElement>()
+        val workflows = readWorkflows { workflow, record -> records.putIfAbsent(workflow.id, record) }.toMutableList()
+        if (!plan.matches(records)) return@synchronized false
 
-        prefs.edit().putString("workflow_list", gson.toJson(workflows)).apply()
-        TriggerServiceProxy.notifyWorkflowChanged(context, workflowToSave, oldWorkflow)
+        val indices = mutableMapOf<String, Int>()
+        workflows.forEachIndexed { index, workflow -> indices.putIfAbsent(workflow.id, index) }
+        val replaced = mutableMapOf<String, Workflow>()
+
+        folderManager.withImportedFolders(folders, folderNameWithSuffix) { folderIds, publishFolders ->
+            val imported = plan.workflows.map { workflow ->
+                checkActive()
+                prepareWorkflowForSave(workflow.copy(folderId = workflow.folderId?.let(folderIds::get)))
+            }
+            imported.forEach { workflow ->
+                val index = indices[workflow.id]
+                if (index == null) {
+                    workflows.add(workflow)
+                } else {
+                    replaced[workflow.id] = workflows.set(index, workflow)
+                }
+            }
+            val json = if (imported.isEmpty()) null else gson.toJson(workflows)
+
+            // Both snapshots are ready. Honor cancellation before publishing either one.
+            checkActive()
+            publishFolders()
+            if (json != null) prefs.edit().putString("workflow_list", json).apply()
+            imported.forEach { workflow ->
+                notifyChanged(workflow, replaced[workflow.id])
+            }
+        }
+        true
     }
 
     fun findShareableWorkflows(): List<Workflow> {
@@ -117,7 +177,7 @@ class WorkflowManager(val context: Context) {
         }
     }
 
-    fun deleteWorkflow(id: String) {
+    fun deleteWorkflow(id: String) = synchronized(writeLock) {
         val workflows = getAllWorkflows().toMutableList()
         val workflowToRemove = workflows.find { it.id == id }
         if (workflowToRemove != null) {
@@ -131,7 +191,9 @@ class WorkflowManager(val context: Context) {
         return getAllWorkflows().find { it.id == id }
     }
 
-    fun getAllWorkflows(): List<Workflow> {
+    fun getAllWorkflows(): List<Workflow> = readWorkflows()
+
+    private fun readWorkflows(onRecord: (Workflow, JsonElement) -> Unit = { _, _ -> }): List<Workflow> {
         val json = prefs.getString("workflow_list", null) ?: return emptyList()
         return try {
             val root = JsonParser.parseString(json)
@@ -143,7 +205,7 @@ class WorkflowManager(val context: Context) {
             var skippedCount = 0
             val workflows = root.asJsonArray.mapIndexedNotNull { index, element ->
                 try {
-                    parseWorkflowRecord(element)
+                    parseWorkflowRecord(element).also { onRecord(it, element) }
                 } catch (e: Exception) {
                     skippedCount++
                     DebugLogger.w("WorkflowManager", "Failed to parse workflow record at index $index", e)
@@ -162,7 +224,7 @@ class WorkflowManager(val context: Context) {
         }
     }
 
-    fun clearAllWorkflows() {
+    fun clearAllWorkflows() = synchronized(writeLock) {
         prefs.edit().remove("workflow_list").apply()
     }
 
@@ -176,7 +238,7 @@ class WorkflowManager(val context: Context) {
         saveWorkflow(newWorkflow)
     }
 
-    fun saveAllWorkflows(newWorkflows: List<Workflow>) {
+    fun saveAllWorkflows(newWorkflows: List<Workflow>) = synchronized(writeLock) {
         val existingWorkflows = getAllWorkflows().associateBy { it.id }
         val normalizedNewWorkflows = newWorkflows.map(::normalizeWorkflow)
         val newWorkflowIds = normalizedNewWorkflows.map { it.id }.toSet()

@@ -1,147 +1,132 @@
-// 文件: main/java/com/chaomixian/vflow/ui/workflow_list/WorkflowImportHelper.kt
 package com.chaomixian.vflow.ui.workflow_list
 
 import android.content.Context
+import android.net.Uri
+import android.os.CancellationSignal
 import android.widget.Toast
+import androidx.annotation.MainThread
+import androidx.annotation.StringRes
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.workflow.FolderManager
+import com.chaomixian.vflow.core.workflow.MAX_WORKFLOW_IMPORT_BYTES
+import com.chaomixian.vflow.core.workflow.WorkflowImportPlan
+import com.chaomixian.vflow.core.workflow.WorkflowImportTooLarge
 import com.chaomixian.vflow.core.workflow.WorkflowJsonImportParser
 import com.chaomixian.vflow.core.workflow.WorkflowManager
-import com.chaomixian.vflow.core.workflow.WorkflowVisuals
-import com.chaomixian.vflow.core.workflow.model.Workflow
-import com.chaomixian.vflow.core.workflow.model.WorkflowFolder
-import com.google.gson.Gson
-import java.util.UUID
+import com.chaomixian.vflow.core.workflow.parseImportStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicReference
 
-/**
- * 工作流导入工具类
- * 用于从 JSON 字符串导入工作流，支持多种格式
- */
 class WorkflowImportHelper(
     private val context: Context,
     private val workflowManager: WorkflowManager,
     private val folderManager: FolderManager,
     private val onImportCompleted: () -> Unit
 ) {
-    private val gson = Gson()
-    private val parser = WorkflowJsonImportParser(gson)
+    private val parser = WorkflowJsonImportParser()
+    private val importMutex = Mutex()
 
-    /**
-     * 从 JSON 字符串导入工作流
-     * 支持格式：
-     * 1. 单个工作流对象（带或不带 _meta）
-     * 2. 工作流数组（带或不带 _meta）
-     * 3. 文件夹导出格式：{"folder": {...}, "workflows": [...]}
-     * 4. 完整备份格式：{"folders": [...], "workflows": [...]}
-     */
-    fun importFromJson(jsonString: String): Boolean {
-        try {
-            val parsedImport = parser.parse(jsonString)
-            if (parsedImport.workflows.isEmpty()) {
-                Toast.makeText(context, context.getString(R.string.toast_no_workflow_in_file), Toast.LENGTH_SHORT).show()
-                return false
+    @MainThread
+    suspend fun importFromUri(uri: Uri, @StringRes cannotReadFile: Int) = importWorkflow {
+        withContext(Dispatchers.IO) {
+            val importContext = currentCoroutineContext()
+            val signal = CancellationSignal()
+            val openStream = AtomicReference<InputStream>()
+            // Android pipe reads can remain blocked after a thread interrupt.
+            val closeOnCancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    runCatching { openStream.getAndSet(null)?.close() }
+                    runCatching { signal.cancel() }
+                }
             }
-
-            val importedFolderIds = importFolders(parsedImport.folders)
-            val workflows = parsedImport.workflows.map { workflow ->
-                val mappedFolderId = workflow.folderId?.let(importedFolderIds::get)
-                applyWorkflowDefaults(workflow.copy(folderId = mappedFolderId))
+            try {
+                runInterruptible {
+                    val asset = context.contentResolver.openAssetFileDescriptor(uri, "r", signal)
+                        ?: throw IOException(context.getString(cannotReadFile))
+                    asset.use {
+                        val input = asset.createInputStream()
+                        openStream.set(input)
+                        try {
+                            parser.parseImportStream(input) { importContext.ensureActive() }
+                        } finally {
+                            openStream.compareAndSet(input, null)
+                        }
+                    }
+                }
+            } finally {
+                closeOnCancellation.cancel()
             }
-
-            startImportProcess(workflows)
-            return true
-        } catch (e: Exception) {
-            Toast.makeText(context, context.getString(R.string.toast_import_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
-            return false
         }
     }
 
-    private fun importFolders(folders: List<WorkflowFolder>): Map<String, String> {
-        if (folders.isEmpty()) {
-            return emptyMap()
-        }
-
-        val existingNames = folderManager.getAllFolders().mapTo(mutableSetOf()) { it.name }
-        val importedFolderIds = mutableMapOf<String, String>()
-
-        val foldersWithNewIds = folders.map { folder ->
-            val resolvedName = generateUniqueFolderName(folder.name, existingNames)
-            val newId = UUID.randomUUID().toString()
-            existingNames += resolvedName
-            importedFolderIds[folder.id] = newId
-            folder.copy(
-                id = newId,
-                name = resolvedName
-            )
-        }
-
-        foldersWithNewIds.forEachIndexed { index, folder ->
-            val originalFolder = folders[index]
-            folderManager.saveFolder(
-                folder.copy(parentId = originalFolder.parentId?.let(importedFolderIds::get))
-            )
-        }
-
-        return importedFolderIds
+    @MainThread
+    suspend fun importFromJson(jsonString: String) = importWorkflow {
+        withContext(Dispatchers.Default) { parser.parse(jsonString) }
     }
 
-    /**
-     * 确保工作流元数据字段有默认值
-     */
-    private fun applyWorkflowDefaults(wf: Workflow): Workflow {
-        val description: String? = wf.description
-        val author: String? = wf.author
-        val homepage: String? = wf.homepage
-        val tags: List<String>? = wf.tags
-        return wf.copy(
-            id = wf.id.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
-            name = wf.name.takeIf { it.isNotBlank() } ?: context.getString(R.string.workflow_name_untitled),
-            version = wf.version.takeIf { it.isNotEmpty() } ?: "1.0.0",
-            vFlowLevel = if (wf.vFlowLevel == 0) 1 else wf.vFlowLevel,
-            description = description?.takeIf { it.isNotBlank() } ?: "",
-            author = author?.takeIf { it.isNotBlank() } ?: "",
-            homepage = homepage?.takeIf { it.isNotBlank() } ?: "",
-            tags = tags ?: emptyList(),
-            cardIconRes = WorkflowVisuals.normalizeIconResName(wf.cardIconRes),
-            cardThemeColor = WorkflowVisuals.normalizeThemeColorHex(wf.cardThemeColor),
-            modifiedAt = if (wf.modifiedAt == 0L) System.currentTimeMillis() else wf.modifiedAt,
-            folderId = wf.folderId?.takeIf { it.isNotBlank() }
-        )
+    private suspend fun importWorkflow(prepare: suspend () -> WorkflowJsonImportParser.ParsedImport) {
+        importMutex.withLock {
+            try {
+                val parsed = prepare()
+                if (parsed.workflows.isEmpty()) {
+                    Toast.makeText(context, R.string.toast_no_workflow_in_file, Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val existing = withContext(Dispatchers.IO) { workflowManager.readImportSnapshot() }
+                val conflictDialog = WorkflowImportConflictDialog(context)
+                val plan = withContext(Dispatchers.Default) {
+                    WorkflowImportPlan.resolve(
+                        parsed.workflows,
+                        existing,
+                        copyName = { context.getString(R.string.workflow_copy_name, it) },
+                        ask = { incoming, current ->
+                            withContext(Dispatchers.Main.immediate) { conflictDialog.showConflictDialog(incoming, current) }
+                        }
+                    )
+                }
+                val saved = withContext(Dispatchers.IO) {
+                    val commitContext = currentCoroutineContext()
+                    workflowManager.saveImport(
+                        plan, parsed.folders, folderManager, ::folderName, checkActive = { commitContext.ensureActive() }
+                    )
+                }
+                if (!saved) {
+                    showFailure(context.getString(R.string.import_error_workflow_changed))
+                    return
+                }
+                Toast.makeText(context, R.string.toast_import_completed, Toast.LENGTH_SHORT).show()
+                onImportCompleted()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: WorkflowImportTooLarge) {
+                currentCoroutineContext().ensureActive()
+                showFailure(context.getString(R.string.import_error_file_too_large, MAX_WORKFLOW_IMPORT_BYTES / (1024 * 1024)))
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                showFailure(e.message.orEmpty())
+            }
+        }
     }
 
-    private fun startImportProcess(workflows: List<Workflow>) {
-        // 确保所有工作流的元数据字段有默认值
-        val workflowsWithDefaults = workflows.map { wf ->
-            val description: String? = wf.description
-            val author: String? = wf.author
-            val homepage: String? = wf.homepage
-            val tags: List<String>? = wf.tags
-            wf.copy(
-                version = wf.version.takeIf { it.isNotEmpty() } ?: "1.0.0",
-                vFlowLevel = if (wf.vFlowLevel == 0) 1 else wf.vFlowLevel,
-                description = description?.takeIf { it.isNotBlank() } ?: "",
-                author = author?.takeIf { it.isNotBlank() } ?: "",
-                homepage = homepage?.takeIf { it.isNotBlank() } ?: "",
-                tags = tags ?: emptyList(),
-                cardIconRes = WorkflowVisuals.normalizeIconResName(wf.cardIconRes),
-                cardThemeColor = WorkflowVisuals.normalizeThemeColorHex(wf.cardThemeColor),
-                modifiedAt = if (wf.modifiedAt == 0L) System.currentTimeMillis() else wf.modifiedAt
-            )
-        }
-        ImportQueueProcessor(context, workflowManager, onImportCompleted).startImport(workflowsWithDefaults)
-    }
+    private fun folderName(name: String, index: Int): String =
+        if (index == 1) context.getString(R.string.workflow_import_name, name)
+        else context.getString(R.string.workflow_import_name_indexed, name, index)
 
-    private fun generateUniqueFolderName(baseName: String, existingNames: MutableSet<String>): String {
-        if (baseName !in existingNames) {
-            return baseName
-        }
-
-        var index = 1
-        var candidate = context.getString(R.string.workflow_import_name, baseName)
-        while (candidate in existingNames) {
-            index++
-            candidate = context.getString(R.string.workflow_import_name_indexed, baseName, index)
-        }
-        return candidate
+    private fun showFailure(reason: String) {
+        Toast.makeText(context, context.getString(R.string.toast_import_failed, reason), Toast.LENGTH_LONG).show()
     }
 }

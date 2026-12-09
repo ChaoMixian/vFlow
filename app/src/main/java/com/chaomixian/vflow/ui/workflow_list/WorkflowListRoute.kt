@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,7 +56,6 @@ import com.chaomixian.vflow.ui.main.WorkflowSortMode
 import com.chaomixian.vflow.ui.main.WorkflowTopBarAction
 import com.chaomixian.vflow.ui.viewmodel.WorkflowListViewModel
 import com.chaomixian.vflow.ui.workflow_editor.WorkflowEditorActivity
-import com.chaomixian.vflow.ui.workflow_list.WorkflowImportHelper
 import com.chaomixian.vflow.ui.workflow_list.WorkflowListItem
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.gson.Gson
@@ -64,14 +64,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.io.OutputStream
 import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.ArrayList
 import java.util.Date
-import java.util.LinkedList
 import java.util.Locale
 import java.util.UUID
 
@@ -104,8 +101,7 @@ fun WorkflowListRoute(
     val chineseCollator = remember { Collator.getInstance(Locale.CHINA).apply { strength = Collator.PRIMARY } }
     val gson = remember { Gson() }
     val delayedExecuteHandler = remember { Handler(Looper.getMainLooper()) }
-    val importQueue = remember { LinkedList<Workflow>() }
-    var conflictChoice by remember { mutableStateOf(ConflictChoice.ASK) }
+    var importJob by remember { mutableStateOf<Job?>(null) }
     var pendingWorkflow by remember { mutableStateOf<Workflow?>(null) }
     var pendingExportWorkflow by remember { mutableStateOf<Workflow?>(null) }
     var pendingExportFolderId by remember { mutableStateOf<String?>(null) }
@@ -376,19 +372,10 @@ fun WorkflowListRoute(
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val uri = result.data?.data
-        uri?.let { fileUri ->
-            try {
-                val jsonString = context.contentResolver.openInputStream(fileUri)?.use {
-                    BufferedReader(InputStreamReader(it)).readText()
-                } ?: throw Exception(context.getString(R.string.error_cannot_read_file))
-                importHelper.importFromJson(jsonString)
-            } catch (e: Exception) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.toast_import_failed, e.message ?: ""),
-                    Toast.LENGTH_LONG
-                ).show()
+        if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED) {
+            result.data?.data?.let { uri ->
+                importJob?.cancel()
+                importJob = scope.launch { importHelper.importFromUri(uri, R.string.error_cannot_read_file) }
             }
         }
     }
@@ -401,6 +388,7 @@ fun WorkflowListRoute(
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) importJob?.cancel()
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 workflowListViewModel.bumpExecutionStateVersion()
                 scope.launch(Dispatchers.IO) {
@@ -413,6 +401,7 @@ fun WorkflowListRoute(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            importJob?.cancel()
             lifecycleOwner.lifecycle.removeObserver(observer)
             delayedExecuteHandler.removeCallbacksAndMessages(null)
         }
@@ -727,8 +716,6 @@ fun WorkflowListRoute(
         }
     }
 }
-
-private enum class ConflictChoice { ASK, REPLACE_ALL, KEEP_ALL }
 
 private fun createWorkflowExportData(gson: Gson, workflow: Workflow): Map<String, Any?> {
     return mapOf(
