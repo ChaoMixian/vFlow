@@ -365,6 +365,14 @@ class MainFrameRelayTest {
     }
 
     @Test
+    fun `redirect bridge uses a meta refresh and escapes the location`() {
+        val html = String(RedirectBridge.html("https://example.com/a?x=1&y=\"q\""), Charsets.UTF_8)
+        assertTrue(html.contains("http-equiv=\"refresh\""))
+        assertTrue(html.contains("url=https://example.com/a?x=1&amp;y=&quot;q&quot;"))
+        assertFalse(html.contains("url=https://example.com/a?x=1&y=\"q\""))
+    }
+
+    @Test
     fun `unexpected main-frame request follows the pending redirect instead`() {
         setUp(
             { statusCode = 302; headers = listOf("Location" to "/home"); body = ByteArray(0) },

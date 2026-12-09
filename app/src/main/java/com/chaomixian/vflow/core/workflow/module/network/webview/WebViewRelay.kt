@@ -15,6 +15,41 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
+ * Android 的 WebResourceResponse 明确拒绝 300–399 状态码，因此中继的 3xx
+ * 不能直接交给 WebView。这里用 200 + meta refresh 桥接：WebView 仍会以
+ * 正确的方法/请求头重新进入中继，document.location 也会落到目标 URL。
+ *
+ * Android's WebResourceResponse explicitly rejects 300–399 status codes, so
+ * a relayed 3xx cannot be handed to the WebView directly. A 200 + meta
+ * refresh bridge keeps the WebView's follow-up request going through the
+ * relay with the correct method/headers while document.location still lands
+ * on the target URL.
+ */
+internal object RedirectBridge {
+    fun html(location: String): ByteArray {
+        val escaped = escape(location)
+        val body = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+            "<meta http-equiv=\"refresh\" content=\"0;url=$escaped\">" +
+            "<title>Redirecting</title></head><body>" +
+            "<a href=\"$escaped\">Continue</a></body></html>"
+        return body.toByteArray(Charsets.UTF_8)
+    }
+
+    private fun escape(value: String): String = buildString {
+        for (c in value) {
+            when (c) {
+                '&' -> append("&amp;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                else -> append(c)
+            }
+        }
+    }
+}
+
+/**
  * 单次不自动跟随重定向的阻塞式 HTTP 跳跃。由 OkHttp 实现生产版本，
  * JVM 单元测试中使用脚本化的假实现。
  *

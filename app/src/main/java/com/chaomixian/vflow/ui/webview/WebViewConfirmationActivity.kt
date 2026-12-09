@@ -66,6 +66,7 @@ class WebViewConfirmationActivity : AppCompatActivity() {
     private var confirmed = false
     private var confirmEnabled = false
     private var checkMenuItem: MenuItem? = null
+    private var displayedUrl: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,7 +89,8 @@ class WebViewConfirmationActivity : AppCompatActivity() {
             val view = webView
             if (view != null && view.canGoBack()) view.goBack()
         }
-        toolbar.title = WebViewUiLogic.displayUrl(currentSession.spec.url)
+        displayedUrl = WebViewUiLogic.displayUrl(currentSession.spec.url)
+        applyToolbarTitle()
         updateInsecureWarning(currentSession.spec.url)
 
         // 系统返回手势与应用栏返回按钮行为一致：导航 WebView 历史；
@@ -110,6 +112,19 @@ class WebViewConfirmationActivity : AppCompatActivity() {
         currentSession.attachWebView(webView!!, this)
     }
 
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        // AppCompat 会用 Activity label 重设一次标题；这里恢复真实 URL。
+        // AppCompat resets the title from the Activity label once; restore
+        // the real URL afterwards.
+        applyToolbarTitle()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyToolbarTitle()
+    }
+
     /**
      * 会话页面状态变化：标题栏始终显示真实 URL（去掉 userinfo），页面
      * 标题只作为副标题；非 HTTPS 显示警告；确认按钮只有在最终页面加载
@@ -122,11 +137,17 @@ class WebViewConfirmationActivity : AppCompatActivity() {
      */
     fun onPageStateChanged(url: String?, title: String?, canConfirm: Boolean) {
         val currentUrl = url?.takeIf { it.isNotBlank() } ?: session?.spec?.url
-        toolbar.title = WebViewUiLogic.displayUrl(currentUrl)
+        displayedUrl = WebViewUiLogic.displayUrl(currentUrl)
+        applyToolbarTitle()
         toolbar.subtitle = WebViewUiLogic.pageSubtitle(title)
         updateInsecureWarning(currentUrl)
         confirmEnabled = canConfirm
         checkMenuItem?.isEnabled = canConfirm
+    }
+
+    private fun applyToolbarTitle() {
+        toolbar.title = displayedUrl
+        supportActionBar?.title = displayedUrl
     }
 
     private fun updateInsecureWarning(url: String?) {

@@ -398,6 +398,30 @@ class WebViewSession(
     }
 
     private fun MainFrameRelay.RelayDecision.Respond.toWebResourceResponse(): WebResourceResponse {
+        // WebResourceResponse 不接受 3xx；用 meta refresh 让 WebView 重新
+        // 发起主框架请求，由中继继续处理下一跳。
+        // WebResourceResponse rejects 3xx; use a meta refresh so the WebView
+        // issues a fresh main-frame request and the relay handles the next
+        // hop.
+        if (statusCode in 300..399) {
+            val location = headers.firstOrNull { it.first.equals("Location", ignoreCase = true) }?.second
+            val body = if (location != null) {
+                RedirectBridge.html(location)
+            } else {
+                "<!DOCTYPE html><html><body>Redirect</body></html>".toByteArray(Charsets.UTF_8)
+            }
+            return WebResourceResponse(
+                "text/html",
+                "utf-8",
+                200,
+                "OK",
+                linkedMapOf(
+                    "Content-Type" to "text/html; charset=utf-8",
+                    "Cache-Control" to "no-store"
+                ),
+                java.io.ByteArrayInputStream(body)
+            )
+        }
         val contentType = headers.firstOrNull { it.first.equals("Content-Type", ignoreCase = true) }?.second
         val (mime, encoding) = parseContentType(contentType)
         val headerMap = LinkedHashMap<String, String>()
