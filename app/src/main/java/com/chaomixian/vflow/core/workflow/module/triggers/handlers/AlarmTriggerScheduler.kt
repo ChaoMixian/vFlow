@@ -16,7 +16,27 @@ import java.util.Date
 object AlarmTriggerScheduler {
     private const val TAG = "AlarmTriggerScheduler"
 
-    fun schedule(context: Context, trigger: TriggerSpec) {
+    enum class ScheduleMode {
+        EXACT,
+        INEXACT_FALLBACK,
+        SKIPPED
+    }
+
+    data class ScheduleOutcome(
+        val mode: ScheduleMode,
+        val fallbackReason: String? = null
+    )
+
+    internal interface AlarmBackend {
+        fun canScheduleExactAlarms(): Boolean
+        fun setAlarmClock(triggerAtMillis: Long)
+        fun setExactAndAllowWhileIdle(triggerAtMillis: Long)
+        fun setExact(triggerAtMillis: Long)
+        fun setAndAllowWhileIdle(triggerAtMillis: Long)
+        fun set(triggerAtMillis: Long)
+    }
+
+    fun schedule(context: Context, trigger: TriggerSpec): ScheduleOutcome {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = createPendingIntent(context, trigger)
         val nextTriggerTime = calculateNextTriggerTime(trigger)
@@ -24,39 +44,62 @@ object AlarmTriggerScheduler {
         if (nextTriggerTime == null) {
             DebugLogger.w(TAG, "无法为工作流 '${trigger.workflowName}' 计算下一次触发时间。")
             cancel(context, trigger)
-            return
+            return ScheduleOutcome(ScheduleMode.SKIPPED)
         }
 
-        when (trigger.type) {
-            TimeTriggerModule().id -> {
-                val alarmClockInfo = AlarmManager.AlarmClockInfo(nextTriggerTime.timeInMillis, intent)
-                alarmManager.setAlarmClock(alarmClockInfo, intent)
-            }
-            else -> {
-                when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
-                        alarmManager.setExactAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            nextTriggerTime.timeInMillis,
-                            intent
-                        )
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT ->
-                        alarmManager.setExact(
-                            AlarmManager.RTC_WAKEUP,
-                            nextTriggerTime.timeInMillis,
-                            intent
-                        )
-                    else ->
-                        alarmManager.set(
-                            AlarmManager.RTC_WAKEUP,
-                            nextTriggerTime.timeInMillis,
-                            intent
-                        )
+        val backend = AlarmManagerBackend(alarmManager, intent)
+        val outcome = scheduleAlarm(
+            triggerType = trigger.type,
+            triggerAtMillis = nextTriggerTime.timeInMillis,
+            sdkInt = Build.VERSION.SDK_INT,
+            backend = backend
+        )
+
+        when (outcome.mode) {
+            ScheduleMode.INEXACT_FALLBACK -> DebugLogger.w(
+                TAG,
+                "工作流 '${trigger.workflowName}' 的精确闹钟不可用，已回退为非精确闹钟重新调度: ${outcome.fallbackReason}"
+            )
+            ScheduleMode.EXACT -> DebugLogger.d(TAG, "已为 '${trigger.workflowName}' 调度下一次触发: ${Date(nextTriggerTime.timeInMillis)}")
+            ScheduleMode.SKIPPED -> Unit
+        }
+
+        return outcome
+    }
+
+    internal fun scheduleAlarm(
+        triggerType: String,
+        triggerAtMillis: Long,
+        sdkInt: Int,
+        backend: AlarmBackend
+    ): ScheduleOutcome {
+        val exactAllowed = sdkInt < Build.VERSION_CODES.S || backend.canScheduleExactAlarms()
+        var fallbackReason: String? = null
+
+        if (exactAllowed) {
+            try {
+                when (triggerType) {
+                    TimeTriggerModule().id -> backend.setAlarmClock(triggerAtMillis)
+                    else -> when {
+                        sdkInt >= Build.VERSION_CODES.M -> backend.setExactAndAllowWhileIdle(triggerAtMillis)
+                        sdkInt >= Build.VERSION_CODES.KITKAT -> backend.setExact(triggerAtMillis)
+                        else -> backend.set(triggerAtMillis)
+                    }
                 }
+                return ScheduleOutcome(ScheduleMode.EXACT)
+            } catch (e: SecurityException) {
+                fallbackReason = "精确闹钟权限在检查后被撤销 (${e.message ?: "SecurityException"})"
             }
+        } else {
+            fallbackReason = "应用没有精确闹钟权限"
         }
 
-        DebugLogger.d(TAG, "已为 '${trigger.workflowName}' 调度下一次触发: ${Date(nextTriggerTime.timeInMillis)}")
+        if (sdkInt >= Build.VERSION_CODES.M) {
+            backend.setAndAllowWhileIdle(triggerAtMillis)
+        } else {
+            backend.set(triggerAtMillis)
+        }
+        return ScheduleOutcome(ScheduleMode.INEXACT_FALLBACK, fallbackReason)
     }
 
     fun cancel(context: Context, trigger: TriggerSpec) {
@@ -165,5 +208,40 @@ object AlarmTriggerScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
         return PendingIntent.getBroadcast(context, trigger.triggerId.hashCode(), intent, flags)
+    }
+
+    private class AlarmManagerBackend(
+        private val alarmManager: AlarmManager,
+        private val pendingIntent: PendingIntent
+    ) : AlarmBackend {
+        override fun canScheduleExactAlarms(): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                alarmManager.canScheduleExactAlarms()
+            } else {
+                true
+            }
+
+        override fun setAlarmClock(triggerAtMillis: Long) {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(triggerAtMillis, pendingIntent),
+                pendingIntent
+            )
+        }
+
+        override fun setExactAndAllowWhileIdle(triggerAtMillis: Long) {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+        }
+
+        override fun setExact(triggerAtMillis: Long) {
+            alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+        }
+
+        override fun setAndAllowWhileIdle(triggerAtMillis: Long) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+        }
+
+        override fun set(triggerAtMillis: Long) {
+            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+        }
     }
 }

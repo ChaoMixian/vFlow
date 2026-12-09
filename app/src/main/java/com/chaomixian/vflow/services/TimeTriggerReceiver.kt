@@ -4,11 +4,13 @@ package com.chaomixian.vflow.services
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.workflow.TriggerExecutionCoordinator
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.model.TriggerSpec
 import com.chaomixian.vflow.core.workflow.module.triggers.IntervalTriggerModule
 import com.chaomixian.vflow.core.workflow.module.triggers.TimeTriggerModule
+import com.chaomixian.vflow.core.workflow.module.triggers.handlers.AlarmTriggerScheduler
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.IntervalTriggerHandler
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.TimeTriggerHandler
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 class TimeTriggerReceiver : BroadcastReceiver() {
 
     companion object {
+        private const val TAG = "TimeTriggerReceiver"
         const val ACTION_TRIGGER = "com.chaomixian.vflow.ACTION_TIME_TRIGGER"
         const val EXTRA_WORKFLOW_ID = "workflow_id"
         const val EXTRA_TRIGGER_ID = "trigger_id"
@@ -48,9 +51,16 @@ class TimeTriggerReceiver : BroadcastReceiver() {
                             trigger = resolvedTrigger
                         )
 
-                        when (triggerStep.moduleId) {
+                        val outcome = when (triggerStep.moduleId) {
                             TimeTriggerModule().id -> TimeTriggerHandler.rescheduleAlarm(appContext, resolvedTrigger)
                             IntervalTriggerModule().id -> IntervalTriggerHandler.rescheduleAlarm(appContext, resolvedTrigger)
+                            else -> null
+                        }
+                        if (outcome?.mode == AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK) {
+                            DebugLogger.w(
+                                TAG,
+                                "工作流 '${resolvedTrigger.workflowName}' 触发后无法使用精确闹钟，已改用非精确闹钟继续调度。"
+                            )
                         }
                     }
                 } finally {

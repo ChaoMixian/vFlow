@@ -10,9 +10,8 @@ class IntervalTriggerHandler : BaseTriggerHandler() {
     companion object {
         private const val TAG = "IntervalTriggerHandler"
 
-        fun rescheduleAlarm(context: Context, trigger: TriggerSpec) {
+        fun rescheduleAlarm(context: Context, trigger: TriggerSpec): AlarmTriggerScheduler.ScheduleOutcome =
             AlarmTriggerScheduler.schedule(context, trigger)
-        }
     }
 
     override fun start(context: Context) {
