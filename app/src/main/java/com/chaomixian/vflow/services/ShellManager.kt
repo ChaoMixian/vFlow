@@ -402,7 +402,7 @@ object ShellManager {
             )
         }
         return try {
-            service.execWithLargeResult(command).result
+            service.execShizukuShellCommand(command)
         } catch (e: CancellationException) {
             // 捕获协程取消异常。
             DebugLogger.d(TAG, "Shizuku command execution was cancelled as expected.")
