@@ -5,7 +5,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
 import com.chaomixian.vflow.R
@@ -141,7 +140,7 @@ class IconSelectorAdapter(
                 customImageBitmap = android.graphics.BitmapFactory.decodeFile(file.path, options)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("IconSelectorAdapter", "Failed to decode custom shortcut icon", e)
             customImageBitmap = null
         }
 

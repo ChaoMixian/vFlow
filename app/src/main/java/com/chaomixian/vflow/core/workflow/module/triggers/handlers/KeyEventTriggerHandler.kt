@@ -9,6 +9,7 @@ import com.chaomixian.vflow.core.workflow.model.TriggerSpec
 import com.chaomixian.vflow.core.workflow.module.triggers.KeyEventTriggerModule
 import com.chaomixian.vflow.services.ExecutionUIService
 import com.chaomixian.vflow.services.ShellManager
+import com.chaomixian.vflow.services.shellQuote
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -307,9 +308,5 @@ class KeyEventTriggerHandler : BaseTriggerHandler() {
             primaryAbi.startsWith("x86") -> "x86"
             else -> "arm64-v8a"
         }
-    }
-
-    private fun shellQuote(value: String): String {
-        return "'${value.replace("'", "'\\''")}'"
     }
 }

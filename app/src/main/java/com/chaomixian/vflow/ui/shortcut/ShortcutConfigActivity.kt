@@ -36,7 +36,6 @@ class ShortcutConfigActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_WORKFLOW_ID = "workflow_id"
-        private const val PICK_IMAGE_REQUEST = 1001
     }
 
     // 相册选择结果
@@ -160,7 +159,7 @@ class ShortcutConfigActivity : BaseActivity() {
 
             Toast.makeText(this, "图片已选择", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("ShortcutConfigActivity", "Failed to select shortcut image", e)
             Toast.makeText(this, "图片选择失败: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }

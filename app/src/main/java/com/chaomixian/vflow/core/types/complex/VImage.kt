@@ -4,6 +4,7 @@ package com.chaomixian.vflow.core.types.complex
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Parcelable
+import android.util.Log
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.types.EnhancedBaseVObject
@@ -62,14 +63,12 @@ data class VImage(val uriString: String) : EnhancedBaseVObject(), Parcelable {
             if (uri.scheme == "file") {
                 _size = File(uri.path!!).length()
             } else {
-                // ContentUri 获取大小稍微复杂一点，这里简化处理，仅支持File
-                // 实际项目中可查询 ContentResolver
+                // 目前仅查询 file URI 的文件大小，其他 URI 返回 0。
                 _size = 0L
             }
 
         } catch (e: Exception) {
-            e.printStackTrace()
-            // 解析失败时保持 null
+            Log.w("VImage", "无法读取图片元数据", e)
         }
     }
 

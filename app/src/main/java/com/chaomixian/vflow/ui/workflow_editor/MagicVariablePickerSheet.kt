@@ -22,7 +22,6 @@ import com.chaomixian.vflow.core.types.parser.VariablePathParser
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.parcelize.Parcelize
@@ -321,10 +320,6 @@ class MagicVariablePickerSheet : BottomSheetDialogFragment() {
                 )
             )
         }
-    }
-
-    private fun buildUseVariableSelfText(item: MagicVariableItem): String {
-        return getString(R.string.magic_variable_use_self, item.variableName)
     }
 
     private fun buildPropertyVariableName(item: MagicVariableItem, propertyName: String): String {

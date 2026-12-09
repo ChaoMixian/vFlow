@@ -11,10 +11,8 @@ import androidx.core.app.NotificationCompat
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.locale.LocaleManager
-import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.ui.common.AppearanceManager
 import kotlinx.coroutines.*
-import java.io.File
 
 /**
  * vFlowCore 管理服务。
@@ -203,37 +201,6 @@ class CoreManagementService : Service() {
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle(getString(R.string.core_autostart_failed_title))
             .setContentText(message)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .build()
-
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(notificationId, notification)
-    }
-
-    /**
-     * 显示无偏好设置通知
-     */
-    private fun showNoPreferenceNotification() {
-        val notificationId = 3002
-        val channelId = "core_autostart_channel"
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                getString(R.string.core_autostart_notification_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = getString(R.string.core_autostart_notification_channel_description)
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
-        }
-
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle(getString(R.string.core_autostart_title))
-            .setContentText(getString(R.string.core_autostart_no_preference_message))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)

@@ -110,7 +110,7 @@ object DebugLogger {
                 shellFile.delete()
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("DebugLogger", "无法删除 Shell 日志文件", e)
         }
         d("DebugLogger", "应用日志缓冲区和 Shell 日志文件已清空。")
     }

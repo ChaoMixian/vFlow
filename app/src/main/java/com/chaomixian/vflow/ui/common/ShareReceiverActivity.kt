@@ -186,7 +186,7 @@ class ShareReceiverActivity : AppCompatActivity() {
                         }
                         VImage(Uri.fromFile(tempFile).toString()) as Parcelable?
                     } catch (e: Exception) {
-                        e.printStackTrace()
+                        android.util.Log.w("ShareReceiverActivity", "无法复制分享的图片", e)
                         null
                     }
                 }
@@ -261,7 +261,7 @@ class ShareReceiverActivity : AppCompatActivity() {
             return !startedImport
 
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("ShareReceiverActivity", "无法导入分享的工作流", e)
             withContext(Dispatchers.Main) {
                 Toast.makeText(applicationContext, getString(R.string.toast_import_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
             }

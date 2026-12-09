@@ -412,10 +412,6 @@ object ShellManager {
         }
     }
 
-    private fun shellQuote(value: String): String {
-        return "'${value.replace("'", "'\\''")}'"
-    }
-
     /**
      * 内部 Shizuku 执行逻辑 (保留原有逻辑)
      */

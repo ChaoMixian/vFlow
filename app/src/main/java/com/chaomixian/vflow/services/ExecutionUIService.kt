@@ -141,12 +141,12 @@ class ExecutionUIService(private val context: Context) {
                 // 特殊处理 workflow_list，将其序列化为JSON字符串
                 if (key == "workflow_list" && value is Serializable) {
                     val jsonValue = gson.toJson(value)
-                    val escapedJson = "'${jsonValue.replace("'", "'\\''")}'"
+                    val escapedJson = shellQuote(jsonValue)
                     commandBuilder.append(" --es \"workflow_list_json\" $escapedJson")
                     continue
                 }
 
-                val escapedValue = if (value is String) "'${value.replace("'", "'\\''")}'" else value?.toString()
+                val escapedValue = if (value is String) shellQuote(value) else value?.toString()
 
                 when (value) {
                     is String -> commandBuilder.append(" --es \"$key\" $escapedValue")
