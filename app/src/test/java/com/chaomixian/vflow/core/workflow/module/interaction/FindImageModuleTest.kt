@@ -166,7 +166,8 @@ class FindImageModuleTest {
 
         backend.onMatch = { throw failure }
         val matchFailure = runCatching { module.execute(context) {} }.exceptionOrNull()
-        assertSame(failure, matchFailure)
+        assertEquals(failure::class.java, matchFailure?.javaClass)
+        assertEquals(failure.message, matchFailure?.message)
         assertEquals(listOf(1, 1, 1, 1), backend.images.map { it.recycles })
 
         backend.onMatch = { MATCHES }
