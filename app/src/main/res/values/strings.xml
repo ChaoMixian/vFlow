@@ -753,6 +753,8 @@
     <string name="share_workflow_started">已通过分享启动工作流: %1$s</string>
     <string name="import_error_cannot_get_file">无法获取文件</string>
     <string name="import_error_cannot_read_file">无法读取文件</string>
+    <string name="import_error_file_too_large">导入文件过大（上限 %1$d MiB）</string>
+    <string name="import_error_workflow_changed">工作流在导入期间发生变化，请重试</string>
     <string name="shortcut_workflow_not_found">错误：找不到指定ID的工作流\nID: %1$s</string>
     <string name="shortcut_workflow_id_missing">错误：调用参数缺失 (workflow_id)</string>
     <string name="shortcut_pinning_not_supported">当前启动器不支持固定快捷方式</string>

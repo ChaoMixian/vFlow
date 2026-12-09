@@ -176,8 +176,7 @@
             android:label="@string/share_to_vflow"
             android:exported="true"
             android:taskAffinity=""
-            android:excludeFromRecents="true"
-            android:noHistory="true">
+            android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

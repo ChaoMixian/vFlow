@@ -697,6 +697,8 @@
     <string name="share_workflow_started">Workflow started by sharing: %1$s</string>
     <string name="import_error_cannot_get_file">ファイルを取得できません</string>
     <string name="import_error_cannot_read_file">ファイルを読み取れません</string>
+    <string name="import_error_file_too_large">インポートファイルが大きすぎます（上限 %1$d MiB）</string>
+    <string name="import_error_workflow_changed">インポート中にワークフローが変更されました。もう一度お試しください。</string>
     <string name="shortcut_workflow_not_found">エラー: 指定された ID のワークフローが見つかりません \nID: %1$s</string>
     <string name="shortcut_workflow_id_missing">Error: Missing call parameter (workflow_id)</string>
     <string name="shortcut_pinning_not_supported">現在のランチャーは固定ショートカットをサポートしていません</string>

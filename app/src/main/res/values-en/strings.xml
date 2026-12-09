@@ -753,6 +753,8 @@
     <string name="share_workflow_started">Started workflow via share: %1$s</string>
     <string name="import_error_cannot_get_file">Cannot access file</string>
     <string name="import_error_cannot_read_file">Cannot read file</string>
+    <string name="import_error_file_too_large">Import file is too large (limit: %1$d MiB)</string>
+    <string name="import_error_workflow_changed">A workflow changed during import. Please try again.</string>
     <string name="shortcut_workflow_not_found">Error: workflow not found for ID\nID: %1$s</string>
     <string name="shortcut_workflow_id_missing">Error: missing parameter (workflow_id)</string>
     <string name="shortcut_pinning_not_supported">The current launcher does not support pinned shortcuts</string>
