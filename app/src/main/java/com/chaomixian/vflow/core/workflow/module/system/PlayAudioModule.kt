@@ -13,13 +13,16 @@ import com.chaomixian.vflow.core.module.*
 import com.chaomixian.vflow.core.types.VTypeRegistry
 import com.chaomixian.vflow.core.types.basic.VBoolean
 import com.chaomixian.vflow.core.workflow.model.ActionStep
-import com.chaomixian.vflow.ui.workflow_editor.PillUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 class PlayAudioModule : BaseModule() {
+
+    private companion object {
+        val backgroundAudioOwner = BackgroundAudioOwner()
+    }
 
     override val id = "vflow.device.play_audio"
 
@@ -181,14 +184,11 @@ class PlayAudioModule : BaseModule() {
         val volumePercent = context.getVariableAsNumber("volume") ?: 100.0
         val awaitComplete = context.getVariableAsBoolean("await") ?: true
 
-        val mediaPlayer = MediaPlayer()
-
         return try {
             val audioUri: Uri? = when (audioType) {
                 "local" -> {
                     val filePath = context.getVariableAsString("localFile", "")
                     if (filePath.isBlank()) {
-                        mediaPlayer.release()
                         return ExecutionResult.Failure(
                             appContext.getString(R.string.error_vflow_device_play_audio_no_file),
                             appContext.getString(R.string.error_vflow_device_play_audio_file_required)
@@ -196,7 +196,6 @@ class PlayAudioModule : BaseModule() {
                     }
                     val file = File(filePath)
                     if (!file.exists()) {
-                        mediaPlayer.release()
                         return ExecutionResult.Failure(
                             appContext.getString(R.string.error_vflow_device_play_audio_file_not_found),
                             appContext.getString(R.string.error_vflow_device_play_audio_file_missing, filePath)
@@ -208,7 +207,6 @@ class PlayAudioModule : BaseModule() {
             }
 
             if (audioUri == null) {
-                mediaPlayer.release()
                 return ExecutionResult.Failure(
                     appContext.getString(R.string.error_vflow_device_play_audio_invalid_source),
                     appContext.getString(R.string.error_vflow_device_play_audio_source_error)
@@ -217,71 +215,19 @@ class PlayAudioModule : BaseModule() {
 
             onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_device_play_audio_preparing)))
 
-            withContext(Dispatchers.IO) {
-                mediaPlayer.setDataSource(appContext, audioUri)
-                mediaPlayer.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                mediaPlayer.prepare()
-                mediaPlayer.setVolume(volumePercent.toFloat() / 100f, volumePercent.toFloat() / 100f)
-            }
-
-            // start() 必须在主线程调用
-            withContext(Dispatchers.Main) {
-                mediaPlayer.start()
-            }
-
-            onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_device_play_audio_playing)))
-
-            // 如果需要等待播放完成
-            if (awaitComplete) {
-                try {
-                    withContext(Dispatchers.IO) {
-                        // 等待播放真正开始（避免竞态条件）
-                        var retries = 0
-                        while (!mediaPlayer.isPlaying && retries < 50) {
-                            kotlinx.coroutines.delay(10)
-                            retries++
-                        }
-
-                        // 等待播放完成
-                        while (mediaPlayer.isPlaying) {
-                            kotlinx.coroutines.delay(100)
-                        }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    mediaPlayer.stop()
-                    mediaPlayer.release()
-                    throw e
-                }
-                mediaPlayer.release()
-            } else {
-                // 不等待播放完成，在后台自动释放
-                // 注意：不能在这里释放，需要异步等待播放完后释放
-                kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
-                    try {
-                        while (mediaPlayer.isPlaying) {
-                            kotlinx.coroutines.delay(100)
-                        }
-                    } catch (_: kotlinx.coroutines.CancellationException) {
-                        // 被取消时停止播放
-                        try {
-                            mediaPlayer.stop()
-                        } catch (_: Exception) {}
-                    } finally {
-                        mediaPlayer.release()
-                    }
-                }
+            val playback = AudioPlayback(
+                MediaAudioPlayer(appContext, audioUri, volumePercent.toFloat() / 100f),
+                Dispatchers.Main.immediate,
+                backgroundAudioOwner
+            )
+            playback.play(awaitComplete) {
+                onProgress(ProgressUpdate(appContext.getString(R.string.msg_vflow_device_play_audio_playing)))
             }
 
             ExecutionResult.Success(mapOf("success" to VBoolean(true)))
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mediaPlayer.release()
             ExecutionResult.Failure(
                 appContext.getString(R.string.error_vflow_device_play_audio_failed),
                 e.localizedMessage ?: appContext.getString(R.string.error_vflow_device_play_audio_unknown)
@@ -341,5 +287,47 @@ class PlayAudioModule : BaseModule() {
                 else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             }
         }
+    }
+}
+
+private class MediaAudioPlayer(
+    private val context: Context,
+    private val uri: Uri,
+    private val volume: Float
+) : AudioPlayer {
+    private var mediaPlayer: MediaPlayer? = null
+
+    override suspend fun prepare() {
+        // Construct on Main so Android delivers both terminal callbacks on Main as well.
+        withContext(Dispatchers.Main.immediate) {
+            mediaPlayer = MediaPlayer()
+        }
+        withContext(Dispatchers.IO) {
+            val player = checkNotNull(mediaPlayer)
+            player.setDataSource(context, uri)
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            player.prepare()
+            player.setVolume(volume, volume)
+        }
+    }
+
+    override fun start(onCompletion: () -> Unit, onError: () -> Unit) {
+        val player = checkNotNull(mediaPlayer)
+        player.setOnCompletionListener { onCompletion() }
+        player.setOnErrorListener { _, _, _ ->
+            // The previous isPlaying wait also ended when a runtime error stopped playback.
+            onError()
+            true
+        }
+        player.start()
+    }
+
+    override fun release() {
+        mediaPlayer?.release()
     }
 }
