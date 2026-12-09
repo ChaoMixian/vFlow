@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import com.chaomixian.vflow.services.ShellManager
+import com.chaomixian.vflow.services.shellQuote
 import java.util.Locale
 
 object ShortcutPickerSupport {
@@ -172,8 +173,6 @@ object ShortcutPickerSupport {
             null
         }
     }
-
-    private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
     private fun isBoolean(value: String): Boolean = value == "true" || value == "false"
 

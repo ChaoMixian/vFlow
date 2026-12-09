@@ -6,7 +6,7 @@ import android.content.Context
 import android.graphics.*
 import android.os.Build
 import android.util.DisplayMetrics
-import android.view.ContextThemeWrapper
+import android.util.Log
 import android.view.Gravity
 import com.chaomixian.vflow.ui.common.ThemeUtils
 import android.view.View
@@ -194,7 +194,7 @@ class AgentOverlayManager(private val context: Context) {
             windowManager.addView(controlRoot, controlWindowParams)
             startBorderAnimation()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("AgentOverlayManager", "添加 Agent 悬浮层失败", e)
         }
     }
 
@@ -294,7 +294,7 @@ class AgentOverlayManager(private val context: Context) {
             if (borderRoot != null) windowManager.removeView(borderRoot)
             if (controlRoot != null) windowManager.removeView(controlRoot)
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("AgentOverlayManager", "移除 Agent 悬浮层失败", e)
         } finally {
             borderRoot = null
             controlRoot = null

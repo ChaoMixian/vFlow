@@ -537,7 +537,7 @@ class OverlayUIActivity : AppCompatActivity() {
     }
 
     /**
-     * 更新：显示包含图片的对话框，并重写按钮行为以防止意外关闭。
+     * 显示图片对话框，复制和分享按钮不会自动关闭对话框。
      */
     private fun showQuickViewImageDialog(title: String, imageUriString: String) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_image_view, null)
@@ -602,7 +602,7 @@ class OverlayUIActivity : AppCompatActivity() {
                     shareIntent.putExtra(Intent.EXTRA_STREAM, safeUri)
                     shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    android.util.Log.w("OverlayUIActivity", "无法准备要分享的图片", e)
                     Toast.makeText(
                         this,
                         getString(R.string.overlay_ui_share_image_failed, e.message ?: getString(R.string.error_unknown_error)),

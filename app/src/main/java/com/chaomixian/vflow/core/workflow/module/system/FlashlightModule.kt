@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
+import android.util.Log
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.execution.ExecutionContext
 import com.chaomixian.vflow.core.module.*
@@ -152,10 +153,10 @@ class FlashlightModule : BaseModule() {
             }
             null
         } catch (e: CameraAccessException) {
-            e.printStackTrace()
+            Log.w("FlashlightModule", "无法访问相机以查找带闪光灯的后置相机", e)
             null
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("FlashlightModule", "无法查找带闪光灯的后置相机", e)
             null
         }
     }
@@ -180,7 +181,7 @@ class FlashlightModule : BaseModule() {
             val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().putBoolean(PREFS_LAST_STATE, isOn).apply()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("FlashlightModule", "无法保存手电筒状态", e)
         }
     }
 

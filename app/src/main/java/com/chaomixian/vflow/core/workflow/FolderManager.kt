@@ -2,10 +2,10 @@ package com.chaomixian.vflow.core.workflow
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.chaomixian.vflow.core.workflow.model.WorkflowFolder
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import java.util.UUID
 
 class FolderManager(val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("vflow_folders", Context.MODE_PRIVATE)
@@ -34,7 +34,7 @@ class FolderManager(val context: Context) {
             val type = object : TypeToken<List<WorkflowFolder>>() {}.type
             gson.fromJson(json, type) ?: emptyList()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("FolderManager", "无法解析工作流文件夹列表", e)
             emptyList()
         }
     }

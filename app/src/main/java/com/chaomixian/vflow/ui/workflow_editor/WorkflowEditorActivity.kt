@@ -24,7 +24,6 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.PopupMenu
 import android.widget.PopupWindow
-import android.widget.Toast
 import com.chaomixian.vflow.core.locale.toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,7 +39,6 @@ import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.execution.ExecutionStateBus
 import com.chaomixian.vflow.core.execution.WorkflowExecutor
 import com.chaomixian.vflow.core.module.*
-import com.chaomixian.vflow.core.types.VTypeRegistry
 import com.chaomixian.vflow.core.types.parser.NamedVariableReferenceRewriter
 import com.chaomixian.vflow.core.types.parser.VariablePathParser
 import com.chaomixian.vflow.core.workflow.WorkflowEnumMigration
@@ -52,16 +50,12 @@ import com.chaomixian.vflow.core.workflow.model.Workflow
 import com.chaomixian.vflow.core.workflow.module.data.CreateVariableModule
 import com.chaomixian.vflow.core.workflow.module.logic.FOREACH_PAIRING_ID
 import com.chaomixian.vflow.core.workflow.module.logic.FOREACH_START_ID
-import com.chaomixian.vflow.core.workflow.module.logic.ForEachModule
 import com.chaomixian.vflow.core.workflow.module.logic.LOOP_PAIRING_ID
 import com.chaomixian.vflow.core.workflow.module.logic.LOOP_START_ID
-import com.chaomixian.vflow.core.workflow.module.logic.LoopModule
 import com.chaomixian.vflow.core.workflow.module.logic.MENU_START_ID
 import com.chaomixian.vflow.core.workflow.module.logic.MenuBlockSupport
 import com.chaomixian.vflow.permissions.PermissionActivity
 import com.chaomixian.vflow.permissions.PermissionManager
-import com.chaomixian.vflow.ui.app_picker.AppPickerMode
-import com.chaomixian.vflow.ui.app_picker.UnifiedAppPickerSheet
 import com.chaomixian.vflow.ui.common.BaseActivity
 import com.chaomixian.vflow.ui.workflow_editor.inspector.WorkflowInspectorInsertController
 import com.google.android.material.appbar.AppBarLayout
@@ -1476,29 +1470,6 @@ class WorkflowEditorActivity : BaseActivity() {
                 }
             }
 
-
-            /**
-             * 计算正确的插入位置（已废除，暂时保留）
-             */
-            private fun calculateInsertionPosition(
-                originalList: List<ActionStep>,
-                tempList: List<ActionStep>,
-                toPos: Int,
-                blockStart: Int,
-                blockEnd: Int
-            ): Int {
-                val targetItem = originalList[toPos]
-                val targetIndexInTempList = tempList.indexOf(targetItem)
-
-                return if (targetIndexInTempList == -1) {
-                    tempList.size // 找不到目标项，插入到末尾
-                } else {
-                    // 向下移动：插入到目标项后面；向上移动：插入到目标项前面
-                    if (toPos > blockEnd) targetIndexInTempList + 1 else targetIndexInTempList
-                }
-            }
-
-
             override fun getDragDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {
                 if (viewHolder.adapterPosition == 0) return 0
                 return super.getDragDirs(recyclerView, viewHolder)
@@ -1705,10 +1676,6 @@ class WorkflowEditorActivity : BaseActivity() {
             }
         }
         picker.show(supportFragmentManager, "ActionPicker")
-    }
-
-    private fun showTriggerPicker() {
-        showActionPicker(isTriggerPicker = true)
     }
 
     private fun showTriggerPickerAtPosition(insertPosition: Int, presetModule: ActionModule? = null) {

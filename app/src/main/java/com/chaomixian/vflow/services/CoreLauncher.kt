@@ -259,10 +259,6 @@ object CoreLauncher {
         }
     }
 
-    private fun shellQuote(value: String): String {
-        return "'${value.replace("'", "'\\''")}'"
-    }
-
     private fun buildFindCorePidCommand(): String {
         val classPattern = shellQuote(CORE_CLASS)
         return "ps -A -o PID=,ARGS= | grep -F $classPattern | grep app_process | grep -v grep | awk '{print \$1}'"

@@ -6,7 +6,6 @@ package com.chaomixian.vflow.core.workflow.module.file
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,13 +16,11 @@ import com.chaomixian.vflow.core.execution.ExecutionContext
 import com.chaomixian.vflow.core.module.*
 import com.chaomixian.vflow.core.types.VTypeRegistry
 import com.chaomixian.vflow.core.types.basic.*
-import com.chaomixian.vflow.core.types.complex.VImage
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.ui.workflow_editor.PillUtil
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStream
 import java.util.*
 
 /**
@@ -197,14 +194,6 @@ class SaveImageModule : BaseModule() {
         val extension = MimeTypeMap.getFileExtensionFromUrl(uri)?.lowercase(Locale.getDefault()) ?: "jpeg"
         val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "image/jpeg"
         return mimeType to extension
-    }
-
-    private fun getCompressFormat(mimeType: String): Bitmap.CompressFormat {
-        return when (mimeType) {
-            "image/png" -> Bitmap.CompressFormat.PNG
-            "image/webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-            else -> Bitmap.CompressFormat.JPEG
-        }
     }
 
     // 尝试从 Content URI 获取文件路径的辅助函数

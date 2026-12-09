@@ -48,7 +48,6 @@ object CoreManager {
     // 配置
     private var healthCheckInterval = 30_000L // 30秒
     private var maxRestartAttempts = 3
-    private var restartDelay = 5_000L // 5秒
 
     /**
      * 确保 Core 已启动（如果未启动则自动启动）。
