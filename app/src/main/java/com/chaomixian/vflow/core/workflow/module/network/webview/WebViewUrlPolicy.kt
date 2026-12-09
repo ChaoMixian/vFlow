@@ -74,6 +74,7 @@ object WebViewUrlPolicy {
             val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
             if (scheme !in ALLOWED_SCHEMES) return null
             val host = uri.host?.lowercase(Locale.US)?.takeIf { it.isNotBlank() } ?: return null
+            if (uri.port > 65535 || uri.port == 0) return null
             val port = when {
                 uri.port >= 0 -> uri.port
                 scheme == "https" -> 443
@@ -168,14 +169,18 @@ object WebViewUrlPolicy {
         return out
     }
 
-    /** 跨 origin 时必须剥离的头（用于测试与文档）。
-     *  Headers that must never cross an origin boundary (documented for
-     *  tests). */
+    fun isRelayResponseHeaderExcluded(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        return lower in HOP_BY_HOP_HEADERS || lower == "set-cookie" || lower == "set-cookie2"
+    }
+
+    /** Recognizes conventional credential header names, including common custom prefixes. */
     fun isSensitiveHeader(name: String): Boolean {
         val lower = name.lowercase(Locale.US)
-        return lower == "authorization" ||
-            lower == "proxy-authorization" ||
-            lower == "cookie" ||
-            lower == "cookie2"
+        val compact = lower.replace("-", "").replace("_", "")
+        return lower in setOf("cookie", "cookie2", "authorization", "proxy-authorization") ||
+            "token" in compact || "apikey" in compact || "secret" in compact ||
+            "credential" in compact || "password" in compact ||
+            lower.split('-', '_').any { it in setOf("auth", "signature", "session", "sessionid") }
     }
 }

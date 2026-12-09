@@ -201,6 +201,17 @@ class WebViewRequestSpecTest {
     }
 
     @Test
+    fun `invalid header inputs produce the same result without retaining input details`() {
+        val inputs = listOf(
+            mapOf("private header name" to "value"),
+            mapOf("X-Api-Key" to "sensitive\nvalue"),
+            "{invalid",
+            "[1,2]"
+        )
+        inputs.forEach { assertEquals(HeaderParseResult.Invalid, WebViewRequestSpec.parseHeaders(it)) }
+    }
+
+    @Test
     fun `header validation rejects unsafe names and values`() {
         val badName = WebViewRequestSpec.parseHeaders(mapOf("Bad:Name" to "x"))
         assertTrue(badName is HeaderParseResult.Invalid)

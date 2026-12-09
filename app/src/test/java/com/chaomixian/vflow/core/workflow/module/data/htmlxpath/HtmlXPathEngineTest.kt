@@ -11,6 +11,7 @@ package com.chaomixian.vflow.core.workflow.module.data.htmlxpath
 
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -303,19 +304,61 @@ class HtmlXPathEngineTest {
     }
 
     @Test
-    fun `element html is truncated to the total byte budget`() {
-        val nested = "<body><div>" + "x".repeat(10_000) + "</div></body>"
-        val result = HtmlXPathEngine.evaluate(
-            nested,
-            "//div",
-            maxMatches = 1_000,
-            maxTotalBytes = 1_000,
-            maxElementHtmlBytes = 10_000
-        )
+    fun `large nested element accounts for text and both first output mirrors`() {
+        val nested = "<div><section><p>" + "x&😀".repeat(5_000) + "</p></section></div>"
+        val result = HtmlXPathEngine.evaluate(nested, "//div | //section | //p", maxTotalBytes = 1_000)
         assertTrue(result.truncated)
-        val html = result.elements.single()["html"] as String
-        assertTrue(html.toByteArray(Charsets.UTF_8).size <= 1_000)
-        assertTrue(html.length < 10_000)
+        assertEquals(3, result.matchCount)
+        assertEquals(result.elements.first(), result.firstElement)
+        assertEquals(result.values.first(), result.firstValue)
+        assertOutputBudget(result, 1_000)
+    }
+
+    @Test
+    fun `large attribute names and values are included in the serialized budget`() {
+        val longName = "data-" + "a".repeat(4_000)
+        val markup = "<div data-value='${"&quot;😀".repeat(4_000)}' $longName='long-name'>text</div>"
+        val result = HtmlXPathEngine.evaluate(markup, "//div", maxTotalBytes = 1_000)
+        assertTrue(result.truncated)
+        val attributes = result.firstElement?.get("attributes") as Map<*, *>
+        assertFalse(attributes.containsKey(longName))
+        assertOutputBudget(result, 1_000)
+
+        val valueOnly = HtmlXPathEngine.evaluate(markup, "//div/@data-value", maxTotalBytes = 1_000)
+        assertTrue(valueOnly.truncated)
+        assertOutputBudget(valueOnly, 1_000)
+    }
+
+    @Test
+    fun `html serialization stops at the per-element byte limit inside nested markup`() {
+        val markup = "<div><span data-attr='${"a".repeat(8_000)}'></span></div>"
+        val result = HtmlXPathEngine.evaluate(markup, "//div", maxTotalBytes = 4_000, maxElementHtmlBytes = 60)
+        val html = result.firstElement?.get("html") as String
+        assertTrue(result.truncated)
+        assertTrue(html.startsWith("<div>"))
+        assertEquals(60, html.toByteArray(Charsets.UTF_8).size)
+        assertOutputBudget(result, 4_000)
+    }
+
+    @Test
+    fun `unicode scalar is truncated across all three copies and zero matches suppresses it`() {
+        val html = "<p>${"😀&".repeat(4_000)}</p>"
+        val result = HtmlXPathEngine.evaluate(html, "string(//p)", maxTotalBytes = 400)
+        assertTrue(result.truncated)
+        assertEquals(result.firstValue, result.scalarValue)
+        assertTrue(result.firstValue.orEmpty().startsWith("😀&"))
+        assertOutputBudget(result, 400)
+
+        val hidden = HtmlXPathEngine.evaluate(html, "string(//p)", maxMatches = 0)
+        assertEquals(1, hidden.matchCount)
+        assertTrue(hidden.truncated)
+        assertTrue(hidden.values.isEmpty())
+        assertNull(hidden.scalarValue)
+    }
+
+    private fun assertOutputBudget(result: HtmlXPathEngine.Evaluation, maxBytes: Int) {
+        val json = com.google.gson.GsonBuilder().serializeNulls().create().toJson(result.toOutputs())
+        assertTrue("serialized output was ${json.toByteArray(Charsets.UTF_8).size} bytes", json.toByteArray(Charsets.UTF_8).size <= maxBytes)
     }
 
     @Test

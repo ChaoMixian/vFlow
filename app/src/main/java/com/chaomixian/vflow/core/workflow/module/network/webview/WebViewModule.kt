@@ -28,6 +28,7 @@ import com.chaomixian.vflow.core.module.ParameterType
 import com.chaomixian.vflow.core.module.ProgressUpdate
 import com.chaomixian.vflow.core.module.ValidationResult
 import com.chaomixian.vflow.core.types.VTypeRegistry
+import com.chaomixian.vflow.core.types.basic.VDictionary
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.ui.workflow_editor.PillUtil
 import kotlinx.coroutines.withTimeoutOrNull
@@ -38,13 +39,13 @@ import java.util.UUID
  *
  * 在真实的 Android WebView 中打开一个网址：
  *  - 初始主框架请求以用户配置的方法/请求头/请求体执行，Cookie 处理
- *    留给 WebView 的 CookieManager，重定向由 WebView 自行跟随；
+ *    使用 WebView 的 CookieManager，中继跟随初始跳转并交付最终响应；
  *  - 后台模式（默认）：页面加载、执行自定义 JS，导航稳定后自动完成；
  *  - 确认模式：显示带应用栏的确认界面（返回键 = WebView 历史后退，
- *    标题 = 页面标题，确认按钮 = 显式确认闸门），模块暂停直到用户确认；
+ *    标题 = 网址，副标题 = 页面标题），模块暂停直到用户确认；
  *  - 完成后在同一个存活的页面上下文中求值返回变量，并输出最终 URL、
  *    状态码、请求头、响应头、响应内容（存活 DOM，原始 HTML 文本）、
- *    页面标题、Cookies、返回值与 JS 错误。自定义 JS 以顶层脚本执行，
+ *    页面标题、值已脱敏的 Cookie、返回值与 JS 错误。自定义 JS 以顶层脚本执行，
  *    其 var / let / const 声明成为页面全局绑定，返回变量求值可以
  *    看到它们（若以函数包装执行，这些声明会被限制在局部作用域，
  *    返回值将总是 missing）。
@@ -53,18 +54,18 @@ import java.util.UUID
  *
  * Opens a URL inside a real Android WebView:
  *  - The initial main-frame request runs with the user-configured
- *    method/headers/body; cookies stay in WebView's CookieManager and
- *    redirects are followed by the WebView itself;
+ *    method/headers/body. The relay follows initial redirects with WebView's
+ *    CookieManager and delivers the final response at its URL;
  *  - Headless mode (default): the page loads, custom JS runs, and the
  *    module completes automatically once navigation settles;
  *  - Confirmation mode: a confirmation screen with an app bar is shown
- *    (Back = WebView history back, title = page title, Check button =
+ *    (Back = WebView history back, title = URL, subtitle = page title, Check button =
  *    explicit confirmation gate); the module stays paused until the user
  *    confirms;
  *  - After completion the return variable is evaluated in the same live
  *    page context, and the module emits the final URL, status code,
  *    request headers, response headers, response body (live DOM, plain
- *    HTML text), page title, cookies, return value and JS error. Custom
+ *    HTML text), page title, redacted cookie values, return value and JS error. Custom
  *    JS runs as a top-level script whose var / let / const declarations
  *    become page globals the return-variable evaluation can see (a
  *    function wrapper would confine those declarations to its local
@@ -77,7 +78,7 @@ class WebViewModule : BaseModule() {
         nameStringRes = R.string.module_vflow_network_webview_name,
         descriptionStringRes = R.string.module_vflow_network_webview_desc,
         name = "打开网页 (WebView)",  // Fallback / 备用名称
-        description = "在内嵌 WebView 中打开网页，交互确认后返回请求头、响应、Cookies 与 JS 结果",  // Fallback / 备用描述
+        description = "在内嵌 WebView 中打开网页，返回请求头、响应、值已脱敏的 Cookie 和 JS 结果",  // Fallback / 备用描述
         iconRes = R.drawable.rounded_web_24,
         category = "网络",
         categoryId = "network"
@@ -85,7 +86,7 @@ class WebViewModule : BaseModule() {
     override val aiMetadata = AiModuleMetadata(
         usageScopes = setOf(AiModuleUsageScope.TEMPORARY_WORKFLOW),
         riskLevel = AiModuleRiskLevel.HIGH,
-        workflowStepDescription = "Open a URL inside an embedded WebView, run custom JavaScript, and return the request/response headers, final page, cookies, and JS results.",
+        workflowStepDescription = "Open a URL inside an embedded WebView, run custom JavaScript, and return the final relayed HTTP status, redacted headers and cookie values, and JS results.",
         inputHints = mapOf(
             "url" to "Absolute http/https URL. Bare domains are prefixed with https://.",
             "method" to "HTTP method for the initial request: GET or POST.",
@@ -264,12 +265,9 @@ class WebViewModule : BaseModule() {
                     issue.value
                 )
             )
-            is WebViewInputIssue.InvalidHeaders -> ValidationResult(
+            WebViewInputIssue.InvalidHeaders -> ValidationResult(
                 isValid = false,
-                errorMessage = String.format(
-                    appContext.getString(R.string.error_vflow_network_webview_invalid_headers),
-                    issue.detail
-                )
+                errorMessage = appContext.getString(R.string.error_vflow_network_webview_invalid_headers)
             )
         }
     }
@@ -284,7 +282,12 @@ class WebViewModule : BaseModule() {
         val rawUrl = context.getVariableAsString("url", "")
         val url = VariableResolver.resolve(rawUrl, context)
         val method = context.getVariableAsString("method", "GET")
-        val headersRaw = VariableResolver.resolve(context.getVariableAsString("headers", ""), context)
+        val headersInput = context.getVariable("headers")
+        val headersRaw = if (headersInput is VDictionary) {
+            headersInput.raw
+        } else {
+            VariableResolver.resolveValue(context.getVariableAsString("headers"), context)
+        }
         val body = VariableResolver.resolve(context.getVariableAsString("body", ""), context)
         val customJs = VariableResolver.resolve(context.getVariableAsString("custom_js", ""), context)
         val returnVariable = VariableResolver.resolve(
@@ -293,15 +296,12 @@ class WebViewModule : BaseModule() {
         val headless = context.getVariableAsBoolean("headless") ?: true
         val timeoutSeconds = (context.getVariableAsNumber("timeout") ?: 60.0).toLong()
 
-        val headers = when (val headerError = WebViewRequestSpec.parseHeaders(headersRaw)) {
-            is HeaderParseResult.Invalid -> return ExecutionResult.Failure(
+        val headers = when (val parsed = WebViewRequestSpec.parseHeaders(headersRaw)) {
+            HeaderParseResult.Invalid -> return ExecutionResult.Failure(
                 appContext.getString(R.string.error_vflow_network_webview_param_error),
-                String.format(
-                    appContext.getString(R.string.error_vflow_network_webview_invalid_headers),
-                    headerError.detail
-                )
+                appContext.getString(R.string.error_vflow_network_webview_invalid_headers)
             )
-            is HeaderParseResult.Valid -> headerError.headers
+            is HeaderParseResult.Valid -> parsed.headers
         }
 
         val specResult = WebViewRequestSpec.parse(

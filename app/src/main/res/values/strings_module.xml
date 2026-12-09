@@ -1319,7 +1319,7 @@
 
     <!-- vflow.network.webview -->
     <string name="module_vflow_network_webview_name">打开网页 (WebView)</string>
-    <string name="module_vflow_network_webview_desc">在内嵌 WebView 中打开网页，交互确认后返回请求头、响应、Cookies 与 JS 结果</string>
+    <string name="module_vflow_network_webview_desc">在内嵌 WebView 中打开网页，返回请求头、响应、值已脱敏的 Cookie 和 JS 结果</string>
     <string name="param_vflow_network_webview_url_name">网址</string>
     <string name="param_vflow_network_webview_method_name">方法</string>
     <string name="param_vflow_network_webview_headers_name">请求头</string>
@@ -1342,7 +1342,7 @@
     <string name="error_vflow_network_webview_param_error">参数错误</string>
     <string name="error_vflow_network_webview_empty_url">网址不能为空</string>
     <string name="error_vflow_network_webview_invalid_url">网址无效</string>
-    <string name="error_vflow_network_webview_invalid_headers">请求头格式错误：%s</string>
+    <string name="error_vflow_network_webview_invalid_headers">请求头格式错误</string>
     <string name="error_vflow_network_webview_invalid_method">不支持的 HTTP 方法：%s</string>
     <string name="error_vflow_network_webview_invalid_return_variable">返回变量名称无效：%s</string>
     <string name="error_vflow_network_webview_network_error">网络错误</string>

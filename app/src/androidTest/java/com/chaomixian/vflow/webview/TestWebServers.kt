@@ -3,6 +3,7 @@ package com.chaomixian.vflow.webview
 import okhttp3.tls.HeldCertificate
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
@@ -19,7 +20,8 @@ import javax.net.ssl.SSLServerSocket
 data class RecordedRequest(
     val method: String,
     val path: String,
-    val headers: Map<String, String>
+    val headers: Map<String, String>,
+    val body: String
 ) {
     fun header(name: String): String? = headers[name.lowercase()]
 }
@@ -66,13 +68,15 @@ private object HttpWire {
         }
         val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
         var remaining = contentLength
+        val body = ByteArrayOutputStream()
         val buffer = ByteArray(4096)
         while (remaining > 0) {
             val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
             if (read < 0) break
+            body.write(buffer, 0, read)
             remaining -= read
         }
-        return RecordedRequest(parts[0], parts[1], headers)
+        return RecordedRequest(parts[0], parts[1], headers, body.toString(Charsets.UTF_8.name()))
     }
 
     fun writeResponse(output: OutputStream, response: TestResponse) {

@@ -30,53 +30,21 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.chaomixian.vflow.ui.webview.WebViewConfirmationActivity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 一次 WebView 模块执行。
- *
- * 所有权与线程模型
- * -----------------
- *  - 模块的 execute() 协程创建会话并挂起等待 [deferred]；所有 WebView /
- *    Handler 工作都被调度到主线程（[WebViewSessionManager.mainHandler]）。
- *  - 初始主框架请求链被拦截（shouldInterceptRequest），由 [MainFrameRelay]
- *    以用户配置的方法/请求头/请求体执行，并在每一跳把 Cookie 喂给
- *    CookieManager。重定向被中继回 WebView，使 document.location 与相对
- *    URL 保持正确；看门狗在重定向停滞时通过 loadUrl 重新驱动。
- *  - 后台模式：每次主框架页面加载后执行自定义 JS；导航稳定
- *    （[SETTLE_MS] 内没有新的主框架导航）后自动完成。
- *  - 非后台模式：会话保持暂停，直到用户在 [WebViewConfirmationActivity]
- *    中按下确认按钮（显式的确认闸门）；然后在同一个存活的页面上下文中
- *    求值返回变量并产出输出。
- *
- * 所有临时状态（WebView、中继、收集器、定时器）都不会被序列化 ——
- * 可序列化的模块配置由宿主持有（步骤参数），工作流保存/恢复正常工作。
- *
- * One WebView module execution.
- *
- * Ownership and threading model
- * -----------------------------
- *  - The module's execute() coroutine creates the session and suspends on
- *    [deferred]; all WebView / Handler work is scheduled on the main thread
- *    ([WebViewSessionManager.mainHandler]).
- *  - The initial main-frame request chain is intercepted
- *    (shouldInterceptRequest) and executed by [MainFrameRelay] with the
- *    user-configured method/headers/body, feeding cookies into the
- *    CookieManager at every hop. Redirects are relayed back into the
- *    WebView so document.location and relative URLs stay correct; a
- *    watchdog re-drives stalled redirects via loadUrl.
- *  - Headless mode: custom JS runs after each main-frame page load; the
- *    session completes automatically once navigation settles (no new
- *    main-frame navigation for [SETTLE_MS]).
- *  - Non-headless mode: the session stays paused until the user presses the
- *    confirm button in [WebViewConfirmationActivity] (an explicit
- *    confirmation gate); the return variable is then evaluated and outputs
- *    are produced in the same live page context.
- *
- * No transient state (WebView, relay, collectors, timers) is serialized —
- * the serializable module configuration is owned by the host (step
- * parameters), so workflow save/restore keeps working.
+ * Owns one WebView and its confirmation gate on the main thread. The initial HTTP
+ * chain runs on a worker, then the main-frame interceptor delivers its final result
+ * at the final URL. Later navigations use the native WebView network stack.
  */
 class WebViewSession(
     val sessionId: String,
@@ -101,14 +69,22 @@ class WebViewSession(
     }
 
     // --- 主线程状态 / Main-thread state -------------------------------------
-    @Volatile private var webView: WebView? = null
-    @Volatile private var relay: MainFrameRelay? = null
+    private var webView: WebView? = null
+    private val relayScope = CoroutineScope(Dispatchers.Main)
+    private val pendingResponse = AtomicReference<HopResponse?>()
+    private val navigation = WebViewNavigation()
+    private var initialRelay: MainFrameRelay? = null
+    private var initialResult: MainFrameRelay.Result? = null
+    private var cookieCollector: CookieCollector? = null
+    private var initialGeneration: Long? = null
+    private var finishedCandidate: WebViewNavigation.Page? = null
+    private var verifyingPage: WebViewNavigation.Page? = null
+    private var documentToken: String? = null
+    private var customJsPending = false
     private var attached = false
-    private var loadTriggered = false
     private var jsRuns = 0
     private var jsErrorText = ""
-    private var collecting = false
-    @Volatile private var pageFinished = false
+    private val collecting: Boolean get() = navigation.collecting != null
     private var activity: WebViewConfirmationActivity? = null
     private var activityReady = false
     private val cleaned = AtomicBoolean(false)
@@ -146,28 +122,11 @@ class WebViewSession(
      *  The confirm button was pressed on the confirmation screen (main
      *  thread). */
     fun confirmFromUi() {
-        if (finished.get() || collecting || !canConfirm()) return
-        if (webView == null) {
-            fail(SessionFailure.INTERNAL, "WebView is not attached")
-            return
-        }
-        startCompletion()
+        if (canConfirm()) startCompletion()
     }
 
-    /**
-     * 只有最终主框架页面加载完成、初始中继链结束且未在收集结果时才允许
-     * 确认（主线程读取；状态均为无锁/短暂锁快照）。
-     *
-     * Confirmation is allowed only after the final main-frame page finished,
-     * the initial relay chain ended and collection has not started (read on
-     * the main thread; state reads are lock-free or short lock snapshots).
-     */
-    fun canConfirm(): Boolean {
-        if (finished.get() || collecting || !pageFinished) return false
-        val view = webView ?: return false
-        val chainActive = relay?.isChainActive() ?: false
-        return !chainActive && WebViewUrlPolicy.isAllowedNavigation(view.url)
-    }
+    fun canConfirm(): Boolean = !finished.get() && !customJsPending &&
+        pendingResponse.get() == null && navigation.canConfirm(currentUrl(webView?.url))
 
     /** 确认界面被销毁（主线程）。
      *  The confirmation screen was destroyed (main thread). */
@@ -187,7 +146,6 @@ class WebViewSession(
             if (attached || finished.get()) {
                 // 会话已结束：调用方持有该视图的所有权。
                 // The session already ended: the caller owns the view.
-                fromActivity?.let { activity = it }
                 return@post
             }
             activity = fromActivity
@@ -220,7 +178,8 @@ class WebViewSession(
             cookieCollector = collector,
             userAgent = userAgent
         )
-        relay = r
+        cookieCollector = collector
+        initialRelay = r
 
         if (spec.headless) {
             val view = WebView(appContext.applicationContext)
@@ -264,23 +223,29 @@ class WebViewSession(
         view.webChromeClient = TitleChromeClient()
     }
 
-    /**
-     * 触发会被中继拦截的主框架导航：
-     * GET -> loadUrl；其他方法 -> postUrl（带配置方法/请求头/请求体的真实
-     * 请求由中继执行）。
-     *
-     * Triggers the main-frame navigation that the relay intercepts:
-     * GET -> loadUrl; other methods -> postUrl (the real request with the
-     * configured method/headers/body is performed by the relay).
-     */
     private fun triggerInitialLoad(view: WebView) {
-        if (loadTriggered) return
-        loadTriggered = true
-        if (spec.method == "GET") {
-            view.loadUrl(spec.url)
-        } else {
-            val body = if (spec.body.isNotEmpty()) spec.body.toByteArray(Charsets.UTF_8) else ByteArray(0)
-            view.postUrl(spec.url, body)
+        val relay = checkNotNull(initialRelay)
+        initialRelay = null
+        relayScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { relay.fetch() }
+                if (finished.get()) return@launch
+                initialResult = result
+                pendingResponse.set(result.response)
+                // The fetch has already sent the real method and body. This GET is intercepted
+                // locally so the document gets the final URL, origin and relative resource base.
+                view.loadUrl(result.response.requestedUrl)
+            } catch (_: RelayRedirectLimitException) {
+                fail(SessionFailure.REDIRECT_LOOP)
+            } catch (e: RelayHopException) {
+                fail(SessionFailure.NETWORK, "network error at ${WebViewUrlPolicy.sanitizeForLog(e.requestedUrl)}")
+            } catch (e: RelayPolicyException) {
+                fail(SessionFailure.NETWORK, "${e.reason} (${WebViewUrlPolicy.sanitizeForLog(e.requestedUrl)})")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fail(SessionFailure.INTERNAL, "could not load the initial WebView page")
+            }
         }
     }
 
@@ -304,70 +269,84 @@ class WebViewSession(
             view: WebView,
             request: WebResourceRequest
         ): WebResourceResponse? {
-            // 只有初始主框架链被中继；其余一切（子资源、XHR、链完成后的
-            // 用户导航）保持 100% 原生 WebView 行为 —— 包括 POST 请求体。
-            // Only the initial main-frame chain is relayed; everything else
-            // (subresources, XHR, user navigation after the chain finished)
-            // keeps 100% native WebView behavior — including POST bodies.
             if (!request.isForMainFrame) return null
-            val currentRelay = relay ?: return null
-            if (!currentRelay.isChainActive()) return null
-            return try {
-                when (val decision = currentRelay.intercept(request.url.toString())) {
-                    is MainFrameRelay.RelayDecision.PassThrough -> null
-                    is MainFrameRelay.RelayDecision.Respond -> decision.toWebResourceResponse()
-                }
-            } catch (e: RelayHopException) {
-                postFailure(
-                    SessionFailure.NETWORK,
-                    "network error at ${WebViewUrlPolicy.sanitizeForLog(e.requestedUrl)}"
-                )
-                errorResponse()
-            } catch (e: RelayPolicyException) {
-                postFailure(
-                    SessionFailure.NETWORK,
-                    "${e.reason} (${WebViewUrlPolicy.sanitizeForLog(e.requestedUrl)})"
-                )
-                errorResponse()
+            val response = pendingResponse.get() ?: return null
+            val requestUrl = request.url.toString().toHttpUrlOrNull()
+            val expectedUrl = response.requestedUrl.toHttpUrlOrNull()?.newBuilder()?.fragment(null)?.build()
+            if (requestUrl?.newBuilder()?.fragment(null)?.build() != expectedUrl ||
+                !pendingResponse.compareAndSet(response, null)
+            ) {
+                postFailure(SessionFailure.NETWORK, "unexpected initial page request")
+                return errorResponse()
             }
+            return response.toWebResourceResponse()
         }
 
-        override fun shouldOverrideUrlLoading(
-            view: WebView,
-            request: WebResourceRequest
-        ): Boolean {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
             if (!WebViewUrlPolicy.isAllowedNavigation(url)) {
                 postFailure(
                     SessionFailure.NETWORK,
-                    "navigation blocked: only http/https is allowed " +
-                        "(${WebViewUrlPolicy.sanitizeForLog(url)})"
+                    "navigation blocked: only http/https is allowed (${WebViewUrlPolicy.sanitizeForLog(url)})"
                 )
+                return true
+            }
+            if (request.isForMainFrame && collecting) {
+                failCollection()
                 return true
             }
             return false
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            if (url == "about:blank") return
-            pageFinished = false
+            if (finished.get()) return
+            if (collecting) {
+                failCollection()
+                return
+            }
+            val pageUrl = currentUrl(url) ?: run {
+                if (url != "about:blank") fail(SessionFailure.NETWORK, "unsupported main-frame URL")
+                return
+            }
+            val page = navigation.start(pageUrl)
+            if (initialGeneration == null && initialResult?.response?.requestedUrl == pageUrl) {
+                initialGeneration = page.generation
+            }
+            finishedCandidate = null
+            verifyingPage = null
+            documentToken = null
+            customJsPending = false
+            jsErrorText = ""
             cancelSettleTimer()
-            activity?.onPageStateChanged(view.url, view.title, canConfirm())
+            activity?.onPageStateChanged(pageUrl, view.title, false)
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            val pageUrl = currentUrl(url) ?: return
+            if (pageUrl != currentUrl(view.url)) return
+            navigation.commit(pageUrl)
+            finishedCandidate?.let { verifyFinishedPage(view, it) }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            if (url == "about:blank") return
-            relay?.notifyPageFinished()
-            pageFinished = true
-            activity?.onPageStateChanged(view.url, view.title, canConfirm())
-            // 3xx 中继的中间页不执行用户 JS，也不启动确认/稳定计时；
-            // 只有最终非重定向页面才进入完成流程。
-            // User JS is not executed on relayed 3xx intermediate pages and
-            // neither confirmation nor the settle timer starts there; only
-            // the final non-redirect page enters the completion flow.
-            if (relay?.isChainActive() != true) {
-                runCustomJsAndSettle(view, url)
+            if (finished.get() || pendingResponse.get() != null) return
+            val pageUrl = currentUrl(url) ?: return
+            val page = navigation.finishCandidate(pageUrl, currentUrl(view.url)) ?: return
+            finishedCandidate = page
+            verifyFinishedPage(view, page)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            if (finished.get()) return
+            val pageUrl = currentUrl(url) ?: return
+            if (collecting && (isReload || pageUrl != navigation.collecting?.url)) {
+                failCollection()
+                return
             }
+            if (pageUrl == navigation.current?.url || pageUrl != currentUrl(view.url)) return
+            navigation.sameDocumentUrlChanged(pageUrl)
+            activity?.onPageStateChanged(view.url, view.title, canConfirm())
+            if (spec.headless && canConfirm()) armSettleTimer()
         }
 
         override fun onReceivedError(
@@ -375,11 +354,10 @@ class WebViewSession(
             request: WebResourceRequest,
             error: android.webkit.WebResourceError
         ) {
-            // 链完成后失败的原生主框架加载（用户导航）留给用户处理；
-            // 其余情况由后台模式的截止时间兑底。
-            // Native main-frame loads (user navigation) that fail after the
-            // chain completed are left to the user; everything else is
-            // covered by the headless-mode deadline.
+            if (!request.isForMainFrame || finished.get()) return
+            val url = currentUrl(request.url.toString()) ?: return
+            if (navigation.current != null && !navigation.fail(url) && url != currentUrl(view.url)) return
+            fail(SessionFailure.NETWORK, "network error at ${WebViewUrlPolicy.sanitizeForLog(url)}")
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -397,35 +375,15 @@ class WebViewSession(
         }
     }
 
-    private fun MainFrameRelay.RelayDecision.Respond.toWebResourceResponse(): WebResourceResponse {
-        // WebResourceResponse 不接受 3xx；用 meta refresh 让 WebView 重新
-        // 发起主框架请求，由中继继续处理下一跳。
-        // WebResourceResponse rejects 3xx; use a meta refresh so the WebView
-        // issues a fresh main-frame request and the relay handles the next
-        // hop.
-        if (statusCode in 300..399) {
-            val location = headers.firstOrNull { it.first.equals("Location", ignoreCase = true) }?.second
-            val body = if (location != null) {
-                RedirectBridge.html(location)
-            } else {
-                "<!DOCTYPE html><html><body>Redirect</body></html>".toByteArray(Charsets.UTF_8)
-            }
-            return WebResourceResponse(
-                "text/html",
-                "utf-8",
-                200,
-                "OK",
-                linkedMapOf(
-                    "Content-Type" to "text/html; charset=utf-8",
-                    "Cache-Control" to "no-store"
-                ),
-                java.io.ByteArrayInputStream(body)
-            )
-        }
+    private fun HopResponse.toWebResourceResponse(): WebResourceResponse {
         val contentType = headers.firstOrNull { it.first.equals("Content-Type", ignoreCase = true) }?.second
         val (mime, encoding) = parseContentType(contentType)
         val headerMap = LinkedHashMap<String, String>()
+        val connectionHeaders = headerValues("Connection").flatMap { value ->
+            value.split(',').map { it.trim().lowercase() }
+        }.toSet()
         for ((name, value) in headers) {
+            if (WebViewUrlPolicy.isRelayResponseHeaderExcluded(name) || name.lowercase() in connectionHeaders) continue
             val existing = headerMap.keys.firstOrNull { it.equals(name, ignoreCase = true) }
             if (existing != null) {
                 headerMap[existing] = "${headerMap[existing]}, $value"
@@ -433,7 +391,10 @@ class WebViewSession(
                 headerMap[name] = value
             }
         }
-        return WebResourceResponse(mime, encoding, statusCode, reasonPhrase, headerMap, java.io.ByteArrayInputStream(body))
+        val reason = reasonPhrase.takeIf { it.isNotBlank() && it.all { c -> c in ' '..'~' } }
+            ?: "HTTP $statusCode"
+        val deliveredBody = if (body.size > RELAY_MAX_BODY_BYTES) body.copyOf(RELAY_MAX_BODY_BYTES) else body
+        return WebResourceResponse(mime, encoding, statusCode, reason, headerMap, deliveredBody.inputStream())
     }
 
     private fun parseContentType(contentType: String?): Pair<String, String> {
@@ -449,18 +410,47 @@ class WebViewSession(
     private fun errorResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", 502, "vFlow WebView Relay Error", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
 
-    private fun runCustomJsAndSettle(view: WebView, url: String) {
+    private fun currentUrl(url: String?): String? = url?.toHttpUrlOrNull()?.toString()
+
+    private fun verifyFinishedPage(view: WebView, page: WebViewNavigation.Page) {
+        if (finished.get() || verifyingPage == page || !navigation.canVerify(page, currentUrl(view.url))) return
+        verifyingPage = page
+        val token = UUID.randomUUID().toString()
+        // Android does not supply a navigation ID with onPageFinished. For a same-URL
+        // reload, require the current document to have completed and committed as well.
+        val script = """(function() {
+            if (document.readyState !== 'complete') return null;
+            window.__vflowDocumentToken = '$token';
+            return location.href;
+        })()"""
+        evaluateAsync(view, script, JS_EVAL_TIMEOUT_MS) { result ->
+            if (verifyingPage == page) verifyingPage = null
+            if (finished.get() || currentUrl(JsScripts.decodeStringResult(result)) != page.url ||
+                !navigation.markReady(page, currentUrl(view.url))
+            ) return@evaluateAsync
+            documentToken = token
+            runCustomJsAndSettle(view, page)
+        }
+    }
+
+    private fun runCustomJsAndSettle(view: WebView, page: WebViewNavigation.Page) {
         if (finished.get() || collecting) return
         if (spec.hasCustomJs && jsRuns < MAX_JS_RUNS) {
             jsRuns++
-            runCustomJs(view) { errorText ->
-                if (!finished.get() && !collecting) {
-                    if (errorText.isNotEmpty()) jsErrorText = errorText
-                    if (spec.headless) armSettleTimer()
+            customJsPending = true
+            activity?.onPageStateChanged(view.url, view.title, false)
+            runCustomJs(view, page) { errorText ->
+                if (finished.get() || documentToken == null || !navigation.isCurrentDocument(page, currentUrl(view.url))) {
+                    return@runCustomJs
                 }
+                customJsPending = false
+                jsErrorText = errorText
+                activity?.onPageStateChanged(view.url, view.title, canConfirm())
+                if (spec.headless) armSettleTimer()
             }
-        } else if (spec.headless) {
-            armSettleTimer()
+        } else {
+            activity?.onPageStateChanged(view.url, view.title, canConfirm())
+            if (spec.headless) armSettleTimer()
         }
     }
 
@@ -487,8 +477,9 @@ class WebViewSession(
      *     (a top-level return is legal; its value goes into the bridge
      *     variable the return-variable evaluation falls back to).
      */
-    private fun runCustomJs(view: WebView, onDone: (String) -> Unit) {
+    private fun runCustomJs(view: WebView, page: WebViewNavigation.Page, onDone: (String) -> Unit) {
         evaluateAsync(view, JsScripts.buildCustomJsAttemptScript(spec.customJs), JS_EVAL_TIMEOUT_MS) { attemptResult ->
+            if (finished.get() || !navigation.isCurrent(page, currentUrl(view.url))) return@evaluateAsync
             when (val attempt = JsScripts.parseCustomJsAttempt(attemptResult)) {
                 is JsScripts.CustomJsAttempt.Ran -> onDone(attempt.error ?: "")
                 is JsScripts.CustomJsAttempt.NeedsRecovery ->
@@ -530,21 +521,6 @@ class WebViewSession(
             val elapsed = now - startedAt
             val deadline = spec.executionDeadlineMs
 
-            val currentRelay = relay
-            if (currentRelay != null) {
-                if (currentRelay.redirectStalled || currentRelay.tooManyRedirects) {
-                    fail(SessionFailure.REDIRECT_LOOP)
-                    return
-                }
-                val takeOver = currentRelay.takeOverIfStalled()
-                if (takeOver != null) {
-                    val view = webView
-                    if (view != null && !collecting) {
-                        runCatching { view.loadUrl(takeOver) }
-                    }
-                }
-            }
-
             if (!spec.headless && !activityReady && elapsed > ACTIVITY_READY_TIMEOUT_MS) {
                 fail(SessionFailure.ACTIVITY_LAUNCH_FAILED)
                 return
@@ -571,72 +547,71 @@ class WebViewSession(
         }
     }
 
-    /**
-     * 完成链：返回变量 -> 文档 HTML -> document.cookie，
-     * 全部在当前（同一个）页面上下文中求值，然后组装输出并结束会话。
-     *
-     * Completion chain: return variable -> document HTML -> document.cookie,
-     * all evaluated in the current (same) page context, then the outputs
-     * are assembled and the session completes.
-     */
     private fun startCompletion() {
-        if (finished.get() || collecting) return
-        collecting = true
+        if (finished.get() || customJsPending) return
+        val view = webView ?: return
+        val page = navigation.beginCollection(currentUrl(view.url)) ?: return
+        val token = documentToken ?: return failCollection()
         cancelSettleTimer()
-        val view = webView ?: run {
-            fail(SessionFailure.INTERNAL, "WebView is not attached")
-            return
-        }
-        stepReturnVariable(view) { returnResult ->
-            stepDocumentHtml(view) { html ->
-                stepDocumentCookie(view) { documentCookie ->
-                    finishWith(returnResult, html, documentCookie)
-                }
-            }
-        }
-    }
+        activity?.onPageStateChanged(view.url, view.title, false)
 
-    private fun stepReturnVariable(view: WebView, onDone: (JsScripts.ReturnVariableResult) -> Unit) {
-        val variable = spec.returnVariable
-        if (variable == null) {
-            onDone(JsScripts.ReturnVariableResult.Missing)
-            return
-        }
-        evaluateAsync(view, JsScripts.buildReturnVariableScript(variable), JS_EVAL_TIMEOUT_MS) { result ->
-            val parsed = JsScripts.parseReturnVariableResult(result)
-            if (parsed is JsScripts.ReturnVariableResult.Unavailable) {
-                onDone(
-                    JsScripts.ReturnVariableResult.Error(
-                        "timeout or navigation during evaluation"
-                    )
-                )
+        val returnScript = spec.returnVariable?.let(JsScripts::buildReturnVariableScript)
+            ?: "({v: 'missing'})"
+        // Keep JS, HTML and document cookies in one renderer task. The token detects
+        // same-URL document replacement even before WebView delivers navigation callbacks.
+        val snapshotScript = """(function() {
+            if (window.__vflowDocumentToken !== '$token') return null;
+            var url = location.href;
+            var result = $returnScript;
+            var html = ${JsScripts.buildDocumentHtmlScript()};
+            var cookie = ${JsScripts.buildDocumentCookieScript()};
+            if (window.__vflowDocumentToken !== '$token' || location.href !== url) return null;
+            return {url: url, result: result, html: html, cookie: cookie.value, title: document.title};
+        })()"""
+        evaluateAsync(view, snapshotScript, JS_EVAL_TIMEOUT_MS) { result ->
+            if (finished.get()) return@evaluateAsync
+            val snapshot = JsScripts.parseDocumentSnapshot(result)
+            if (snapshot == null || currentUrl(snapshot.url) != page.url ||
+                !navigation.isCurrent(page, currentUrl(view.url))
+            ) {
+                failCollection()
             } else {
-                onDone(parsed)
+                collectCookies(view, page, token, snapshot)
             }
         }
     }
 
-    private fun stepDocumentHtml(view: WebView, onDone: (String?) -> Unit) {
-        // evaluateJavascript 的回调交付的是 JSON 编码的字符串（带引号，
-        // HTML 字符被转义为 \u003C 之类的 Unicode 序列）。必须先解码，
-        // response_body 才是原始 HTML 文档而不是它的 JSON 表示。
-        // The evaluateJavascript callback delivers a JSON-encoded string
-        // (quoted, with HTML characters escaped as \u003C-style unicode
-        // sequences). It must be decoded first so that response_body is the
-        // original HTML document rather than its JSON representation.
-        evaluateAsync(view, JsScripts.buildDocumentHtmlScript(), JS_EVAL_TIMEOUT_MS) { result ->
-            onDone(JsScripts.decodeStringResult(result))
+    private fun collectCookies(
+        view: WebView,
+        page: WebViewNavigation.Page,
+        token: String,
+        snapshot: JsScripts.DocumentSnapshot
+    ) {
+        val collector = cookieCollector
+        val urls = (initialResult?.hopUrls.orEmpty() + page.url).distinct()
+        relayScope.launch {
+            val headers = withContext(Dispatchers.IO) {
+                val store = WebViewCookieStore()
+                urls.associateWith(store::requestCookieHeader)
+            }
+            if (finished.get()) return@launch
+            val script = "window.__vflowDocumentToken === '$token' ? location.href : null"
+            evaluateAsync(view, script, JS_EVAL_TIMEOUT_MS) { result ->
+                if (finished.get()) return@evaluateAsync
+                if (currentUrl(JsScripts.decodeStringResult(result)) != page.url ||
+                    !navigation.isCurrent(page, currentUrl(view.url))
+                ) {
+                    failCollection()
+                    return@evaluateAsync
+                }
+                for ((url, header) in headers) collector?.mergeCookieHeader(url, header, "cookie_manager")
+                collector?.mergeCookieHeader(page.url, snapshot.cookie, "js")
+                finishWith(page, snapshot, collector?.toOutputList().orEmpty())
+            }
         }
     }
 
-    private fun stepDocumentCookie(view: WebView, onDone: (String?) -> Unit) {
-        evaluateAsync(view, JsScripts.buildDocumentCookieScript(), JS_EVAL_TIMEOUT_MS) { result ->
-            // {"v":"ok","value":"a=1; b=2"} 或失败时为 null。
-            // {"v":"ok","value":"a=1; b=2"}, or null on failure.
-            val cookie = JsScripts.parseReturnVariableResult(result)
-            onDone((cookie as? JsScripts.ReturnVariableResult.Value)?.value as? String)
-        }
-    }
+    private fun failCollection() = fail(SessionFailure.NETWORK, "page changed or became unavailable during collection")
 
     /**
      * 运行脚本并保证回调（页面导航可能静默丢弃 evaluateJavascript 的回调
@@ -668,62 +643,31 @@ class WebViewSession(
     }
 
     private fun finishWith(
-        returnResult: JsScripts.ReturnVariableResult,
-        documentHtml: String?,
-        documentCookie: String?
+        page: WebViewNavigation.Page,
+        document: JsScripts.DocumentSnapshot,
+        cookies: List<Map<String, Any?>>
     ) {
-        val view = webView
-        val currentRelay = relay
-        val finalUrl = view?.url ?: spec.url
-        val title = view?.title.orEmpty()
-
-        val finalResponse = currentRelay?.finalResponseSnapshot()
-        val responseMatches = finalResponse != null && urlsMatch(finalUrl, finalResponse.requestedUrl)
-
-        val collector = currentRelay?.cookieCollector
-        val cookieManager = CookieManager.getInstance()
-        val snapshotUrls = (listOf(spec.url) + (currentRelay?.hopUrlsSnapshot() ?: emptyList()) + finalUrl).distinct()
-        for (url in snapshotUrls) {
-            runCatching {
-                collector?.mergeCookieHeader(url, cookieManager.getCookie(url), "cookie_manager")
-            }
-        }
-        if (documentCookie != null) {
-            runCatching { collector?.mergeCookieHeader(finalUrl, documentCookie, "js") }
-        }
-
+        val finalResponse = initialResult?.response
+        val responseMatches = initialGeneration == page.generation && finalResponse?.requestedUrl == page.url
         val snapshot = WebViewOutputCollector.WebViewSnapshot(
-            finalUrl = finalUrl,
-            pageTitle = title,
-            // 优先存活 DOM（反映自定义 JS / 页面脚本的修改）；页面上下文
-            // 已丢失时（例如求值期间发生导航）回退到中继响应的精确字节。
-            // Prefer the live DOM (reflecting custom JS / page-script
-            // mutations); fall back to the relay response's exact bytes when
-            // the page context is already gone (e.g. navigation happened
-            // during evaluation).
-            documentHtml = documentHtml
-                ?: finalResponse?.takeIf { responseMatches }?.body?.toString(Charsets.UTF_8),
+            finalUrl = document.url,
+            pageTitle = document.title,
+            documentHtml = document.html,
             statusCode = finalResponse?.statusCode,
             responseHeaders = finalResponse?.headers,
             requestHeaders = finalResponse?.requestHeaders,
-            cookies = collector?.toOutputList() ?: emptyList(),
-            returnValue = returnResult,
+            cookies = cookies,
+            returnValue = document.returnValue,
             jsError = jsErrorText,
             responseInfoMatchesDisplayedPage = responseMatches
         )
-        val outputs = WebViewOutputCollector.buildOutputs(snapshot)
-        complete(SessionOutcome.Completed(outputs))
-    }
-
-    private fun urlsMatch(a: String, b: String): Boolean {
-        if (a == b) return true
-        val aTrimmed = a.trimEnd('/')
-        val bTrimmed = b.trimEnd('/')
-        return aTrimmed.isNotEmpty() && aTrimmed == bTrimmed
+        complete(SessionOutcome.Completed(WebViewOutputCollector.buildOutputs(snapshot)))
     }
 
     private fun complete(outcome: SessionOutcome) {
         if (!finished.compareAndSet(false, true)) return
+        relayScope.cancel()
+        activity?.onPageStateChanged(webView?.url, webView?.title, false)
         completion.complete(outcome)
         cleanup()
     }
@@ -742,7 +686,9 @@ class WebViewSession(
 
             val view = webView
             webView = null
-            relay = null
+            pendingResponse.set(null)
+            initialResult = null
+            cookieCollector = null
             if (view != null) {
                 runCatching { view.stopLoading() }
                 runCatching { (view.parent as? ViewGroup)?.removeView(view) }
@@ -765,8 +711,7 @@ class WebViewSession(
          *  Quiet period after the last main-frame load in headless mode. */
         private const val SETTLE_MS = 2_000L
 
-        /** 重定向 / 截止时间看门狗的检查间隔。
-         *  Check interval of the redirect / deadline watchdog. */
+        /** Check interval of the activity and execution deadline watchdog. */
         private const val WATCHDOG_INTERVAL_MS = 500L
 
         /** evaluateJavascript 回调的单脚本上限。
@@ -888,9 +833,5 @@ class WebViewCookieStore : CookieStore {
 
     override fun applySetCookie(url: String, setCookieValue: String) {
         cookieManager.setCookie(url, setCookieValue)
-    }
-
-    override fun flush() {
-        runCatching { cookieManager.flush() }
     }
 }

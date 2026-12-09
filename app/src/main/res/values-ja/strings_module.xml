@@ -1173,7 +1173,7 @@
 
     <!-- vflow.network.webview -->
     <string name="module_vflow_network_webview_name">ウェブページを開く (WebView)</string>
-    <string name="module_vflow_network_webview_desc">埋め込み WebView でページを開き、確認後にリクエストヘッダー・レスポンス・Cookie・JS の結果を返します</string>
+    <string name="module_vflow_network_webview_desc">内蔵 WebView でページを開き、ヘッダー、レスポンス、値を伏せた Cookie、JS の結果を返します</string>
     <string name="param_vflow_network_webview_url_name">URL</string>
     <string name="param_vflow_network_webview_method_name">メソッド</string>
     <string name="param_vflow_network_webview_headers_name">リクエストヘッダー</string>
@@ -1196,7 +1196,7 @@
     <string name="error_vflow_network_webview_param_error">パラメータエラー</string>
     <string name="error_vflow_network_webview_empty_url">URL は空にできません</string>
     <string name="error_vflow_network_webview_invalid_url">無効な URL です</string>
-    <string name="error_vflow_network_webview_invalid_headers">リクエストヘッダーの形式が不正です：%s</string>
+    <string name="error_vflow_network_webview_invalid_headers">リクエストヘッダーの形式が不正です</string>
     <string name="error_vflow_network_webview_invalid_method">サポートされていない HTTP メソッド：%s</string>
     <string name="error_vflow_network_webview_invalid_return_variable">戻り値変数名が無効です：%s</string>
     <string name="error_vflow_network_webview_network_error">ネットワークエラー</string>

@@ -53,7 +53,7 @@ data class CookieData(
 
     fun toOutputMap(): Map<String, Any?> = linkedMapOf(
         "name" to name,
-        "value" to value,
+        "value" to WebViewOutputCollector.REDACTED,
         "domain" to domain,
         "path" to path,
         "expiry" to (expiresAtMillis?.let { CookieTime.formatInstant(it) }),

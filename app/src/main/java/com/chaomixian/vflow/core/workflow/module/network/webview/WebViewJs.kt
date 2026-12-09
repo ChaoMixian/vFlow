@@ -238,6 +238,29 @@ object JsScripts {
     fun buildDocumentCookieScript(): String =
         "(function(){ try { return { v: 'ok', value: document.cookie }; } catch (e) { return { v: 'error', error: String(e) } } })()"
 
+    data class DocumentSnapshot(
+        val url: String,
+        val title: String,
+        val html: String,
+        val cookie: String?,
+        val returnValue: ReturnVariableResult
+    )
+
+    fun parseDocumentSnapshot(callbackJson: String?): DocumentSnapshot? = try {
+        val parsed = gson.fromJson(callbackJson, Any::class.java) as? Map<*, *>
+        val url = parsed?.get("url") as? String
+        val html = parsed?.get("html") as? String
+        if (url == null || html == null) null else DocumentSnapshot(
+            url,
+            (parsed["title"] as? String).orEmpty(),
+            html,
+            parsed["cookie"] as? String,
+            parseReturnVariablePayload(parsed["result"])
+        )
+    } catch (_: Exception) {
+        null
+    }
+
     private val gson = Gson()
 
     /**
@@ -365,17 +388,21 @@ object JsScripts {
         if (trimmed.isEmpty() || trimmed == "null") return ReturnVariableResult.Unavailable
         return try {
             val parsed: Any? = gson.fromJson(trimmed, Any::class.java)
-            if (parsed !is Map<*, *>) return ReturnVariableResult.Unavailable
-            when (parsed["v"]) {
-                "missing" -> ReturnVariableResult.Missing
-                "error" -> ReturnVariableResult.Error(parsed["error"]?.toString() ?: "unknown error")
-                "ok" -> ReturnVariableResult.Value(normalizeJsonTree(parsed["value"]))
-                else -> ReturnVariableResult.Unavailable
-            }
+            parseReturnVariablePayload(parsed)
         } catch (e: JsonSyntaxException) {
             ReturnVariableResult.Error("unexpected result: ${e.message}")
         } catch (e: JsonParseException) {
             ReturnVariableResult.Error("unexpected result: ${e.message}")
+        }
+    }
+
+    private fun parseReturnVariablePayload(parsed: Any?): ReturnVariableResult {
+        if (parsed !is Map<*, *>) return ReturnVariableResult.Unavailable
+        return when (parsed["v"]) {
+            "missing" -> ReturnVariableResult.Missing
+            "error" -> ReturnVariableResult.Error(parsed["error"]?.toString() ?: "unknown error")
+            "ok" -> ReturnVariableResult.Value(normalizeJsonTree(parsed["value"]))
+            else -> ReturnVariableResult.Unavailable
         }
     }
 

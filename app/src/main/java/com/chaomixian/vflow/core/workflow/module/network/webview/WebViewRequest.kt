@@ -8,7 +8,10 @@
 package com.chaomixian.vflow.core.workflow.module.network.webview
 
 import com.chaomixian.vflow.core.execution.VariableResolver
+import com.chaomixian.vflow.core.types.VObject
+import com.chaomixian.vflow.core.types.basic.VNull
 import com.google.gson.Gson
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** WebView 模块支持的 HTTP 方法。
  *  HTTP methods supported by the WebView module. */
@@ -112,13 +115,7 @@ data class WebViewRequestSpec(
         fun isHttpUrl(url: String): Boolean {
             val lower = url.lowercase()
             if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
-            return try {
-                java.net.URI(url).let { uri ->
-                    uri.host != null && !uri.host.isBlank()
-                }
-            } catch (_: Exception) {
-                false
-            }
+            return WebViewUrlPolicy.isAllowedNavigation(url) && url.toHttpUrlOrNull() != null
         }
 
         /**
@@ -132,22 +129,18 @@ data class WebViewRequestSpec(
          * magic variable used as the input).
          */
         fun parseHeaders(raw: Any?): HeaderParseResult {
-            val direct = flattenToStringMap(raw)
-            if (direct != null) {
-                return validateHeaderMap(direct)?.let { HeaderParseResult.Invalid(it) }
-                    ?: HeaderParseResult.Valid(direct)
-            }
-            if (raw == null) return HeaderParseResult.Valid(emptyMap())
-            val text = raw.toString().trim()
-            if (text.isEmpty()) return HeaderParseResult.Valid(emptyMap())
             return try {
-                val parsed: Any? = Gson().fromJson(text, Any::class.java)
-                val flattened = flattenToStringMap(parsed)
-                    ?: return HeaderParseResult.Invalid("not a JSON object")
-                validateHeaderMap(flattened)?.let { HeaderParseResult.Invalid(it) }
-                    ?: HeaderParseResult.Valid(flattened)
-            } catch (e: Exception) {
-                HeaderParseResult.Invalid(e.message ?: "invalid JSON")
+                val headers = if (raw is Map<*, *>) {
+                    flattenToStringMap(raw)
+                } else {
+                    val text = raw?.toString()?.trim().orEmpty()
+                    if (text.isEmpty()) return HeaderParseResult.Valid(emptyMap())
+                    flattenToStringMap(Gson().fromJson(text, Any::class.java))
+                }
+                if (headers == null || !validHeaderMap(headers)) HeaderParseResult.Invalid
+                else HeaderParseResult.Valid(headers)
+            } catch (_: Exception) {
+                HeaderParseResult.Invalid
             }
         }
 
@@ -164,7 +157,7 @@ data class WebViewRequestSpec(
                 is Map<*, *> -> {
                     val out = LinkedHashMap<String, String>()
                     for ((key, value) in raw) {
-                        if (value == null) continue
+                        if (value == null || value is VNull) continue
                         out[key.toString()] = unwrapValue(value)
                     }
                     out
@@ -177,22 +170,14 @@ data class WebViewRequestSpec(
          *  Dictionary magic variables arrive as Maps; values may be nested
          *  structures and are uniformly stringified. */
         private fun unwrapValue(value: Any): String = when (value) {
-            is String -> value
-            is Number, is Boolean -> value.toString()
+            is VObject -> value.asString()
             else -> value.toString()
         }
 
-        private fun validateHeaderMap(headers: Map<String, String>): String? {
-            for ((name, value) in headers) {
-                if (name.isBlank()) return "empty header name"
-                if (name.contains('\n') || name.contains('\r') || name.contains(':')) {
-                    return "illegal character in header name \"$name\""
-                }
-                if (value.contains('\n') || value.contains('\r')) {
-                    return "illegal line break in header value \"$name\""
-                }
-            }
-            return null
+        private val HEADER_NAME = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+        private fun validHeaderMap(headers: Map<String, String>): Boolean = headers.all { (name, value) ->
+            HEADER_NAME.matches(name) && value.all { it == '\t' || it in ' '..'~' }
         }
     }
 }
@@ -209,7 +194,7 @@ sealed class WebViewInputIssue {
     object EmptyUrl : WebViewInputIssue()
     object InvalidUrl : WebViewInputIssue()
     data class InvalidReturnVariable(val value: String) : WebViewInputIssue()
-    data class InvalidHeaders(val detail: String) : WebViewInputIssue()
+    object InvalidHeaders : WebViewInputIssue()
 }
 
 object WebViewInputValidator {
@@ -234,8 +219,8 @@ object WebViewInputValidator {
             val dynamicHeaders = headersRaw is String &&
                 VariableResolver.hasVariableReference(headersRaw)
             if (!dynamicHeaders) {
-                when (val parsed = WebViewRequestSpec.parseHeaders(headersRaw)) {
-                    is HeaderParseResult.Invalid -> return WebViewInputIssue.InvalidHeaders(parsed.detail)
+                when (WebViewRequestSpec.parseHeaders(headersRaw)) {
+                    HeaderParseResult.Invalid -> return WebViewInputIssue.InvalidHeaders
                     is HeaderParseResult.Valid -> Unit
                 }
             }
@@ -248,7 +233,7 @@ object WebViewInputValidator {
  *  The result of parsing the headers input. */
 sealed class HeaderParseResult {
     data class Valid(val headers: Map<String, String>) : HeaderParseResult()
-    data class Invalid(val detail: String) : HeaderParseResult()
+    object Invalid : HeaderParseResult()
 }
 
 /** 规格解析结果。
@@ -349,15 +334,14 @@ data class RequestPlan(
      * 只保留安全端到端头并剥离用户 Cookie（新 origin 的 Cookie 仍来自
      * CookieManager，属于正常浏览器行为）。
      *
-     * Headers for hops after a redirect. Same-origin keeps user headers;
-     * cross-origin retains only safe end-to-end headers and drops the user
-     * Cookie header (cookies for the new origin still come from the
-     * CookieManager, which is normal browser behavior).
+     * Headers for hops after a redirect. Once the chain leaves the initial
+     * authorized origin, only safe end-to-end user headers survive and
+     * cookies are sourced from CookieManager for every subsequent hop.
      */
     fun redirectHopHeaders(
         userAgent: String,
         cookieHeader: String?,
-        crossOrigin: Boolean,
+        stripUserCredentials: Boolean,
         includeBodyContentType: Boolean
     ): List<Pair<String, String>> {
         val headers = LinkedHashMap<String, String>()
@@ -368,13 +352,13 @@ data class RequestPlan(
         }
         put("User-Agent", userAgent)
         put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-        for ((name, value) in WebViewUrlPolicy.filterUserHeaders(userHeaders, crossOrigin)) {
+        for ((name, value) in WebViewUrlPolicy.filterUserHeaders(userHeaders, stripUserCredentials)) {
             put(name, value)
         }
         if (includeBodyContentType && headers.keys.none { it.equals("Content-Type", true) }) {
             put("Content-Type", bodyContentType)
         }
-        val userCookie = if (crossOrigin) {
+        val userCookie = if (stripUserCredentials) {
             null
         } else {
             userHeaders.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value

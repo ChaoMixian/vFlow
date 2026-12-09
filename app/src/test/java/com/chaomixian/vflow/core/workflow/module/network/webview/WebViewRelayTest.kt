@@ -1,36 +1,27 @@
 // 文件: test/java/com/chaomixian/vflow/core/workflow/module/network/webview/WebViewRelayTest.kt
 // 描述: 主框架中继引擎的单元测试。
-//      使用脚本化的假 HopHttpClient 直接驱动中继状态机
-//      （与运行时 WebView 驱动的请求链完全一致）。
+//      使用脚本化的假 HopHttpClient 验证初始请求链。
 //
 // File: test/java/com/chaomixian/vflow/core/workflow/module/network/webview/WebViewRelayTest.kt
 // Description: Unit tests for the main-frame relay engine.
-//      Drives the relay state machine directly with a scripted fake
-//      HopHttpClient (identical to the request chain the WebView drives at
-//      runtime).
+//      Verifies the initial request chain with a scripted HopHttpClient.
 
 package com.chaomixian.vflow.core.workflow.module.network.webview
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 
 class MainFrameRelayTest {
 
     private val base = "https://relay.test"
     private lateinit var client: ScriptedHopClient
-    private var hopClientOverride: HopHttpClient? = null
     private lateinit var cookieStore: RecordingCookieStore
 
     private fun setUp(vararg responses: FakeResponse.() -> Unit) {
         client = ScriptedHopClient(responses.map { FakeResponse().apply(it) })
-        hopClientOverride = null
         cookieStore = RecordingCookieStore()
     }
 
@@ -42,15 +33,13 @@ class MainFrameRelayTest {
 
     private fun relay(
         plan: RequestPlan,
-        collector: CookieCollector = CookieCollector(),
-        clock: () -> Long = { 0L }
+        collector: CookieCollector = CookieCollector()
     ) = MainFrameRelay(
         plan,
-        hopClientOverride ?: client,
+        client,
         cookieStore,
         collector,
-        "RelayTestUA/1.0",
-        clock = clock
+        "RelayTestUA/1.0"
     )
 
     @Test
@@ -67,7 +56,7 @@ class MainFrameRelayTest {
         )
 
         val decision = relay(plan(headers = mapOf("Authorization" to "Bearer tok")))
-            .intercept("$base/start") as MainFrameRelay.RelayDecision.Respond
+            .fetchChain().response
 
         assertEquals(200, decision.statusCode)
         assertEquals("<html><body>hello</body></html>", String(decision.body))
@@ -85,7 +74,7 @@ class MainFrameRelayTest {
         setUp({ statusCode = 200; body = "ok".toByteArray() })
 
         val decision = relay(plan(method = "POST", body = "user=a&pass=b"))
-            .intercept("$base/start") as MainFrameRelay.RelayDecision.Respond
+            .fetchChain().response
 
         assertEquals(200, decision.statusCode)
         val recorded = client.requests.single()
@@ -114,26 +103,16 @@ class MainFrameRelayTest {
         val collector = CookieCollector()
         val relay = relay(plan(), collector)
 
-        val first = relay.intercept("$base/start") as MainFrameRelay.RelayDecision.Respond
-        assertEquals(302, first.statusCode)
-        // Location 为 WebView 被绝对化 / Location is absolutized for the WebView
-        val absoluteLocation = first.headers.first { it.first.equals("Location", true) }.second
-        assertEquals("$base/home", absoluteLocation)
-        // Set-Cookie 从中继响应中剥离（CookieManager 是唯一权威）/ Set-Cookie is stripped from the relayed response (the CookieManager is the single authority)
-        assertTrue(first.headers.none { it.first.equals("Set-Cookie", true) })
-
-        val second = relay.intercept("$base/home") as MainFrameRelay.RelayDecision.Respond
-        assertEquals(200, second.statusCode)
-        assertEquals("<html><body>home</body></html>", String(second.body))
+        val result = relay.fetchChain()
+        assertEquals(listOf("$base/start", "$base/home"), result.hopUrls)
+        assertEquals(200, result.response.statusCode)
+        assertEquals("<html><body>home</body></html>", String(result.response.body))
 
         // Set-Cookie 连同属性被记录并应用到存储 / Set-Cookie is recorded with its attributes and applied to the store
         assertEquals(1, collector.allCookies().size)
         assertEquals("abc", collector.allCookies()[0].value)
         assertTrue(collector.allCookies()[0].httpOnly)
         assertEquals(listOf("$base/start" to "session=abc; Path=/; HttpOnly"), cookieStore.applied)
-
-        // 链完成 -> 后续请求原样放行 / Chain finished -> later requests pass through untouched
-        assertTrue(relay.intercept("$base/anything") is MainFrameRelay.RelayDecision.PassThrough)
     }
 
     @Test
@@ -144,10 +123,7 @@ class MainFrameRelayTest {
         )
         cookieStore.header = "session=abc"
 
-        relay(plan()).apply {
-            intercept("$base/start")
-            intercept("$base/home")
-        }
+        relay(plan()).fetchChain()
 
         val followUp = client.requests[1]
         assertEquals("session=abc", followUp.header("Cookie"))
@@ -160,10 +136,7 @@ class MainFrameRelayTest {
             { statusCode = 200; body = "ok".toByteArray() }
         )
 
-        relay(plan(method = "POST", body = "a=1")).apply {
-            intercept("$base/start")
-            intercept("$base/done")
-        }
+        relay(plan(method = "POST", body = "a=1")).fetchChain()
 
         val followUp = client.requests[1]
         assertEquals("GET", followUp.method)
@@ -177,10 +150,7 @@ class MainFrameRelayTest {
             { statusCode = 200; body = "ok".toByteArray() }
         )
 
-        relay(plan(method = "POST", body = "a=1")).apply {
-            intercept("$base/start")
-            intercept("$base/retry")
-        }
+        relay(plan(method = "POST", body = "a=1")).fetchChain()
 
         val followUp = client.requests[1]
         assertEquals("POST", followUp.method)
@@ -196,11 +166,7 @@ class MainFrameRelayTest {
             { statusCode = 200; body = "ok".toByteArray() }
         )
 
-        relay(plan(method = "POST", body = "a=1")).apply {
-            intercept("$base/start")
-            intercept("$base/next")
-            intercept("$base/final")
-        }
+        relay(plan(method = "POST", body = "a=1")).fetchChain()
 
         assertEquals("GET", client.requests[1].method)
         assertEquals("GET", client.requests[2].method)
@@ -230,8 +196,7 @@ class MainFrameRelayTest {
                 )
             )
         )
-        relay.intercept("$base/start")
-        relay.intercept("https://evil.test/next")
+        relay.fetchChain()
 
         val followUp = client.requests[1]
         assertEquals("https://evil.test/next", followUp.url)
@@ -265,8 +230,7 @@ class MainFrameRelayTest {
                 )
             )
         )
-        relay.intercept("$base/start")
-        relay.intercept("https://evil.test/next")
+        relay.fetchChain()
 
         val followUp = client.requests[1]
         assertEquals("POST", followUp.method)
@@ -283,10 +247,7 @@ class MainFrameRelayTest {
             { statusCode = 200; body = "ok".toByteArray() }
         )
 
-        relay(plan(headers = mapOf("Authorization" to "Bearer secret"))).apply {
-            intercept("$base/start")
-            intercept("$base/home")
-        }
+        relay(plan(headers = mapOf("Authorization" to "Bearer secret"))).fetchChain()
 
         assertEquals("Bearer secret", client.requests[1].header("Authorization"))
     }
@@ -302,57 +263,10 @@ class MainFrameRelayTest {
         )
 
         try {
-            relay(plan()).intercept("$base/start")
+            relay(plan()).fetchChain()
             throw AssertionError("expected RelayPolicyException")
         } catch (e: RelayPolicyException) {
             assertTrue(e.reason.contains("only http/https"))
-        }
-    }
-
-    @Test
-    fun `main thread snapshots never wait for an in-flight network hop`() {
-        val started = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        hopClientOverride = object : HopHttpClient {
-            override fun execute(request: HopRequest): HopResponse {
-                started.countDown()
-                release.await(5, TimeUnit.SECONDS)
-                return HopResponse(
-                    requestedUrl = request.url,
-                    statusCode = 200,
-                    reasonPhrase = "OK",
-                    headers = emptyList(),
-                    body = "ok".toByteArray(),
-                    isRedirect = false,
-                    redirectLocation = null
-                )
-            }
-        }
-        cookieStore = RecordingCookieStore()
-        val relay = relay(plan())
-        val executor = Executors.newSingleThreadExecutor()
-        val hop = executor.submit<MainFrameRelay.RelayDecision> {
-            relay.intercept("$base/start")
-        }
-        try {
-            assertTrue(started.await(5, TimeUnit.SECONDS))
-            val probeExecutor = Executors.newSingleThreadExecutor()
-            try {
-                val probe = probeExecutor.submit<String> {
-                    relay.takeOverIfStalled(0)
-                    relay.finalResponseSnapshot()
-                    relay.isChainActive()
-                    "done"
-                }
-                assertEquals("done", probe.get(1, TimeUnit.SECONDS))
-            } finally {
-                probeExecutor.shutdownNow()
-                release.countDown()
-            }
-            assertNotNull(hop.get(5, TimeUnit.SECONDS))
-        } finally {
-            release.countDown()
-            executor.shutdownNow()
         }
     }
 
@@ -365,72 +279,45 @@ class MainFrameRelayTest {
     }
 
     @Test
-    fun `redirect bridge uses a meta refresh and escapes the location`() {
-        val html = String(RedirectBridge.html("https://example.com/a?x=1&y=\"q\""), Charsets.UTF_8)
-        assertTrue(html.contains("http-equiv=\"refresh\""))
-        assertTrue(html.contains("url=https://example.com/a?x=1&amp;y=&quot;q&quot;"))
-        assertFalse(html.contains("url=https://example.com/a?x=1&y=\"q\""))
+    fun `credentials stay stripped on same-origin hops after crossing the authorized origin`() {
+        val b = "https://second.test/step"
+        val bNext = "https://second.test/next"
+        val c = "https://third.test/final"
+        setUp(
+            { statusCode = 302; headers = listOf("Location" to b) },
+            { statusCode = 302; headers = listOf("Location" to "/next") },
+            { statusCode = 302; headers = listOf("Location" to c) },
+            { statusCode = 200 }
+        )
+        cookieStore.headerForUrl = { url -> if (url == bNext) "site=own" else null }
+
+        val result = relay(plan(headers = credentials)).fetchChain()
+
+        assertEquals(listOf("$base/start", b, bNext, c), result.hopUrls)
+        assertEquals("Bearer sample", client.requests.first().header("Authorization"))
+        assertEquals("sid=sample", client.requests.first().header("Cookie"))
+        for (request in client.requests.drop(1)) {
+            assertNull(request.header("Authorization"))
+            assertNull(request.header("X-Api-Key"))
+            assertEquals(if (request.url == bNext) "site=own" else null, request.header("Cookie"))
+        }
     }
 
     @Test
-    fun `unexpected main-frame request follows the pending redirect instead`() {
+    fun `returning to the authorized origin never restores user credentials`() {
         setUp(
-            { statusCode = 302; headers = listOf("Location" to "/home"); body = ByteArray(0) },
-            { statusCode = 200; body = "ok".toByteArray() }
+            { statusCode = 302; headers = listOf("Location" to "https://second.test/step") },
+            { statusCode = 302; headers = listOf("Location" to "$base/back") },
+            { statusCode = 200 }
         )
+        relay(plan(headers = credentials)).fetchChain()
 
-        val relay = relay(plan())
-        relay.intercept("$base/start")
-        // 用户在链中途点击了别的链接 / The user clicked a different link mid-chain
-        val decision = relay.intercept("$base/elsewhere") as MainFrameRelay.RelayDecision.Respond
-        assertEquals(200, decision.statusCode)
-        assertEquals("$base/home", client.requests[1].url)
-    }
-
-    @Test
-    fun `watchdog takes over a stalled redirect exactly maxTakeovers times`() {
-        setUp(
-            { statusCode = 302; headers = listOf("Location" to "/away"); body = ByteArray(0) }
-        )
-        var now = 0L
-        val relay = relay(plan(), clock = { now })
-        relay.intercept("$base/start")
-
-        // 尚未停滞 / Not stalled yet
-        now = 1_000
-        assertNull(relay.takeOverIfStalled(now))
-
-        // 停滞 -> 接管 1 / Stalled -> takeover 1
-        now = 5_000
-        assertEquals("$base/away", relay.takeOverIfStalled(now))
-        // 立刻再次检查 -> 未停滞（时间戳已重置）/ Checking again immediately -> not stalled (timestamp was reset)
-        assertNull(relay.takeOverIfStalled(now))
-
-        // 第二与第三次接管 / The second and third takeovers
-        now = 12_000
-        assertEquals("$base/away", relay.takeOverIfStalled(now))
-        now = 20_000
-        assertEquals("$base/away", relay.takeOverIfStalled(now))
-
-        // 第四次接管请求被拒绝，中继报告停滞。/ The fourth takeover request is refused and the relay reports a stall.
-        now = 30_000
-        assertNull(relay.takeOverIfStalled(now))
-        assertTrue(relay.redirectStalled)
-    }
-
-    @Test
-    fun `page finished accelerates the watchdog`() {
-        setUp(
-            { statusCode = 302; headers = listOf("Location" to "/away"); body = ByteArray(0) }
-        )
-        var now = 0L
-        val relay = relay(plan(), clock = { now })
-        relay.intercept("$base/start")
-
-        now = 1_000
-        relay.notifyPageFinished() // WebView 忽略了 3xx 并“完成”了空页面
-        now = 1_700 // 700ms 后接管即触发
-        assertEquals("$base/away", relay.takeOverIfStalled(now))
+        assertEquals("$base/back", client.requests.last().url)
+        for (request in client.requests.drop(1)) {
+            assertNull(request.header("Authorization"))
+            assertNull(request.header("Cookie"))
+            assertNull(request.header("X-Api-Key"))
+        }
     }
 
     @Test
@@ -439,56 +326,37 @@ class MainFrameRelayTest {
             FakeResponse().apply {
                 statusCode = 302
                 headers = listOf("Location" to "/loop$index")
-                body = ByteArray(0)
             }
         }
         client = ScriptedHopClient(looping)
         cookieStore = RecordingCookieStore()
 
-        val relay = relay(plan())
-        var decision: MainFrameRelay.RelayDecision = relay.intercept("$base/start")
-        var count = 1
-        while (decision is MainFrameRelay.RelayDecision.Respond && decision.statusCode in 300..399 && count < 12) {
-            decision = relay.intercept("$base/loop${count - 1}")
-            count++
-        }
-        val last = decision as MainFrameRelay.RelayDecision.Respond
-        assertEquals(508, last.statusCode)
-        assertTrue(relay.tooManyRedirects)
+        org.junit.Assert.assertThrows(RelayRedirectLimitException::class.java) { relay(plan()).fetchChain() }
+        assertEquals(10, client.requests.size)
     }
 
     @Test
-    fun `chain summary records every hop`() {
-        setUp(
-            { statusCode = 302; headers = listOf("Location" to "/h2"); body = ByteArray(0) },
-            { statusCode = 200; body = "done".toByteArray() }
-        )
-        val relay = relay(plan())
-        relay.intercept("$base/start")
-        relay.intercept("$base/h2")
-
-        val summary = relay.chainSummary()
-        assertEquals(2, summary.size)
-        assertEquals("$base/start", summary[0].url)
-        assertEquals(302, summary[0].statusCode)
-        assertEquals(200, summary[1].statusCode)
-
-        val finalResponse = relay.finalResponseSnapshot()
-        assertNotNull(finalResponse)
-        assertEquals(200, finalResponse!!.statusCode)
-        assertEquals("done", String(finalResponse.body))
+    fun `unsupported 3xx does not become a synthetic success`() {
+        setUp({ statusCode = 304 })
+        val error = org.junit.Assert.assertThrows(RelayPolicyException::class.java) { relay(plan()).fetchChain() }
+        assertTrue(error.reason.contains("304"))
     }
+
+    private val credentials = mapOf(
+        "Authorization" to "Bearer sample",
+        "Cookie" to "sid=sample",
+        "X-Api-Key" to "sample"
+    )
+
+    private fun MainFrameRelay.fetchChain(): MainFrameRelay.Result = runBlocking { fetch() }
 
     @Test
     fun `error responses are delivered to the webview`() {
         setUp({ statusCode = 404; body = "not found".toByteArray() })
         val relay = relay(plan())
-        val decision = relay.intercept("$base/start") as MainFrameRelay.RelayDecision.Respond
+        val decision = relay.fetchChain().response
         assertEquals(404, decision.statusCode)
         assertEquals("not found", String(decision.body))
-        val finalResponse = relay.finalResponseSnapshot()
-        assertNotNull(finalResponse)
-        assertEquals(404, finalResponse!!.statusCode)
     }
 
     @Test
@@ -505,7 +373,7 @@ class MainFrameRelayTest {
         )
         val collector = CookieCollector()
         val relay = relay(plan(), collector)
-        val decision = relay.intercept("$base/start") as MainFrameRelay.RelayDecision.Respond
+        val decision = relay.fetchChain().response
 
         assertEquals(200, decision.statusCode)
         assertEquals(2, collector.allCookies().size)
@@ -533,18 +401,14 @@ class MainFrameRelayTest {
         )
 
         val relay = relay(plan())
-        relay.intercept("$base/start")
-        relay.intercept("$base/home")
-
-        val finalResponse = relay.finalResponseSnapshot()
-        assertNotNull(finalResponse)
+        val finalResponse = relay.fetchChain().response
         assertEquals(
             listOf(
                 "Host" to "relay.test",
                 "Connection" to "keep-alive",
                 "User-Agent" to "RelayTestUA/1.0"
             ),
-            finalResponse!!.requestHeaders
+            finalResponse.requestHeaders
         )
     }
 
@@ -555,11 +419,11 @@ class MainFrameRelayTest {
 
         val relay = relay(plan())
         try {
-            relay.intercept("$base/start")
+            relay.fetchChain()
             throw AssertionError("expected RelayHopException")
         } catch (e: RelayHopException) {
             assertEquals("$base/start", e.requestedUrl)
-            assertTrue(e.message.orEmpty().contains("connection refused"))
+            assertEquals("relay hop failed", e.message)
         }
     }
 
@@ -575,7 +439,7 @@ class MainFrameRelayTest {
         val requests = mutableListOf<HopRequest>()
         private var index = 0
 
-        override fun execute(request: HopRequest): HopResponse {
+        override suspend fun execute(request: HopRequest): HopResponse {
             requests.add(request)
             failWith?.let { throw it }
             if (index >= responses.size) {
@@ -615,13 +479,14 @@ class MainFrameRelayTest {
         val applied = mutableListOf<Pair<String, String>>()
         var header: String? = null
 
-        override fun requestCookieHeader(url: String): String? = header
+        var headerForUrl: ((String) -> String?)? = null
+
+        override fun requestCookieHeader(url: String): String? = headerForUrl?.invoke(url) ?: header
 
         override fun applySetCookie(url: String, setCookieValue: String) {
             applied.add(url to setCookieValue)
         }
 
-        override fun flush() = Unit
     }
 
     private fun HopRequest.header(name: String): String? =

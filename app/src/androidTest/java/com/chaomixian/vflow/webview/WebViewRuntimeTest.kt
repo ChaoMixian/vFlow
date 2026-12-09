@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -31,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.Closeable
 import java.io.File
+import java.net.ServerSocket
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -125,6 +127,74 @@ class WebViewRuntimeTest {
     }
 
     @Test
+    fun redirects307And308PreservePostAndRenderFinalResponseAtItsUrl() {
+        val server = httpServer { request ->
+            when (request.path) {
+                "/start" -> TestResponse(307, headers = listOf("Location" to "/second"))
+                "/second" -> TestResponse(308, headers = listOf("Location" to "/nested/page"))
+                "/nested/page" -> TestResponse.html(
+                    "<html><head><title>Final document</title></head><body>" +
+                        "<script src='relative.js'></script></body></html>"
+                ).copy(statusCode = 201, reasonPhrase = "Created")
+                "/nested/relative.js" -> TestResponse(
+                    200,
+                    headers = listOf("Content-Type" to "application/javascript"),
+                    body = "window.value = {url: location.href, origin: location.origin};".toByteArray()
+                )
+                else -> notFound()
+            }
+        }
+        val url = server.url("/nested/page")
+        val outputs = completed(runHeadless(spec(
+            server.url("/start"), method = "POST", body = "field=sample", returnVariable = "value"
+        )))
+
+        val chain = server.requests.filter { it.path in listOf("/start", "/second", "/nested/page") }
+        assertEquals(listOf("/start", "/second", "/nested/page"), chain.map { it.path })
+        assertTrue(chain.all { it.method == "POST" && it.body == "field=sample" })
+        assertEquals(201, outputs["status_code"])
+        val requestHeaders = outputs["request_headers"] as Map<*, *>
+        assertEquals(server.url("").substringAfter("://"), requestHeaders["Host"])
+        assertEquals("field=sample".length.toString(), requestHeaders["Content-Length"])
+        assertEquals(url, outputs["final_url"])
+        assertEquals("Final document", outputs["page_title"])
+        assertEquals(mapOf("url" to url, "origin" to server.url("")), outputs["return_value"])
+        assertNull((outputs["response_headers"] as Map<*, *>)["Location"])
+    }
+
+    @Test
+    fun crossOrigin307PreservesBodyAndNeverRestoresCredentialsOnReturn() {
+        val server = httpServer()
+        server.router = { request ->
+            when (request.path) {
+                "/start" -> TestResponse(307, headers = listOf("Location" to server.url("/cross", "localhost")))
+                "/cross" -> TestResponse(307, headers = listOf("Location" to "/same"))
+                "/same" -> TestResponse(308, headers = listOf("Location" to server.url("/back")))
+                "/back" -> TestResponse.html("<title>Returned</title>")
+                else -> notFound()
+            }
+        }
+        val credentials = mapOf("Authorization" to "Bearer sample", "Cookie" to "sid=sample", "X-Api-Key" to "sample")
+        val outputs = completed(runHeadless(spec(
+            server.url("/start"), headers = credentials, method = "POST", body = "x=1"
+        )))
+        val chain = server.requests.filter { it.path in listOf("/start", "/cross", "/same", "/back") }
+        assertEquals(listOf("/start", "/cross", "/same", "/back"), chain.map { it.path })
+        assertEquals("Bearer sample", chain.first().header("Authorization"))
+        assertTrue(chain.all { it.method == "POST" && it.body == "x=1" })
+        for (hop in chain.drop(1)) credentials.keys.forEach { assertNull(hop.header(it)) }
+        assertEquals(server.url("/back"), outputs["final_url"])
+    }
+
+    @Test
+    fun unsupported304FailsWithItsRealStatus() {
+        val server = httpServer { TestResponse(304, "Not Modified") }
+        val result = failed(runHeadless(spec(server.url("/cached"))))
+        assertEquals(SessionFailure.NETWORK, result.failure)
+        assertTrue(result.detail.orEmpty().contains("HTTP 304"))
+    }
+
+    @Test
     fun setCookieIsReplayedAndSensitiveOutputsAreRedacted() {
         val server = httpServer()
         server.router = { request ->
@@ -156,7 +226,7 @@ class WebViewRuntimeTest {
         assertEquals("[redacted]", requestHeaders["Cookie"])
         val cookies = outputs["cookies"] as List<*>
         assertTrue(cookies.filterIsInstance<Map<*, *>>().any {
-            it["name"] == "sid" && it["value"] == "abc"
+            it["name"] == "sid" && it["value"] == "[redacted]" && it["http_only"] == true
         })
     }
 
@@ -267,6 +337,69 @@ class WebViewRuntimeTest {
     }
 
     @Test
+    fun slowNativeNavigationCannotConfirmThePreviousDocument() {
+        val server = httpServer { request ->
+            when (request.path) {
+                "/start" -> TestResponse.html("<title>First</title>")
+                "/next" -> TestResponse.html("<title>Second</title>").copy(delayMs = 2_000)
+                else -> notFound()
+            }
+        }
+        val session = startSession(spec(server.url("/start"), headless = false))
+        val activity = waitForConfirmationActivity(20_000)!!
+        assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
+        onMain { activity.findViewById<WebView>(R.id.webview_confirmation).loadUrl(server.url("/next")) }
+        assertTrue(awaitCondition(1_500) { !readConfirmationUi(activity).checkEnabled })
+        assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
+        onMain { session.confirmFromUi() }
+
+        val outputs = completed(runBlocking { withTimeout(15_000) { session.await() } })
+        assertEquals(server.url("/next"), outputs["final_url"])
+        assertEquals("Second", outputs["page_title"])
+        assertNull(outputs["status_code"])
+    }
+
+    @Test
+    fun nativeMainFrameErrorFailsConfirmation() {
+        val server = httpServer { TestResponse.html("<title>Ready</title>") }
+        val session = startSession(spec(server.url("/start"), headless = false))
+        val activity = waitForConfirmationActivity(20_000)!!
+        assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
+
+        val closedPort = ServerSocket(0).use { it.localPort }
+        onMain { activity.findViewById<WebView>(R.id.webview_confirmation).loadUrl("http://127.0.0.1:$closedPort/fail") }
+
+        val result = failed(runBlocking { withTimeout(15_000) { session.await() } })
+        assertEquals(SessionFailure.NETWORK, result.failure)
+        assertFalse(onMain { session.canConfirm() })
+    }
+
+    @Test
+    fun navigationInsideReturnValueCollectionFailsTheSession() {
+        val server = httpServer { request ->
+            when (request.path) {
+                "/start" -> TestResponse.html("""
+                    <html><head><title>Before</title></head><body><script>
+                    window.result = {get value() {
+                        history.pushState({}, '', '/changed');
+                        return 'old page result';
+                    }};
+                    </script></body></html>
+                """.trimIndent())
+                else -> notFound()
+            }
+        }
+        val session = startSession(spec(server.url("/start"), headless = false, returnVariable = "result.value"))
+        assertNotNull(waitForConfirmationActivity(20_000))
+        assertTrue(awaitCondition(15_000) { onMain { session.canConfirm() } })
+        onMain { session.confirmFromUi() }
+
+        val result = failed(runBlocking { withTimeout(15_000) { session.await() } })
+        assertEquals(SessionFailure.NETWORK, result.failure)
+        assertTrue(result.detail.orEmpty().contains("during collection"))
+    }
+
+    @Test
     fun cancellingASessionReleasesIt() {
         val server = httpServer { _ ->
             TestResponse.html("<html><body>hang</body></html>").copy(delayMs = 10_000)
@@ -292,15 +425,18 @@ class WebViewRuntimeTest {
     private fun spec(
         url: String,
         headless: Boolean = true,
-        headers: Map<String, String> = emptyMap()
+        headers: Map<String, String> = emptyMap(),
+        method: String = "GET",
+        body: String = "",
+        returnVariable: String? = null
     ): WebViewRequestSpec {
         val result = WebViewRequestSpec.parse(
             url = url,
-            method = "GET",
+            method = method,
             headers = headers,
-            body = "",
+            body = body,
             customJs = "",
-            returnVariable = null,
+            returnVariable = returnVariable,
             headless = headless,
             timeoutSeconds = 60
         )

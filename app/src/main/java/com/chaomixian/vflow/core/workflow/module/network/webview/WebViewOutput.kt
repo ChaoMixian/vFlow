@@ -93,11 +93,12 @@ object WebViewOutputCollector {
                 ) {
                     continue
                 }
+                val safeValue = if (WebViewUrlPolicy.isSensitiveHeader(name)) REDACTED else value
                 val existing = headersMap.keys.firstOrNull { it.equals(name, ignoreCase = true) }
                 if (existing != null) {
-                    headersMap[existing] = "${headersMap[existing]}, $value"
+                    headersMap[existing] = "${headersMap[existing]}, $safeValue"
                 } else {
-                    headersMap[name] = value
+                    headersMap[name] = safeValue
                 }
             }
         }
@@ -111,7 +112,7 @@ object WebViewOutputCollector {
         val requestHeadersMap = LinkedHashMap<String, Any?>()
         if (snapshot.requestHeaders != null && snapshot.responseInfoMatchesDisplayedPage) {
             for ((name, value) in snapshot.requestHeaders) {
-                val safeValue = if (isSensitiveRequestHeader(name)) REDACTED else value
+                val safeValue = if (WebViewUrlPolicy.isSensitiveHeader(name)) REDACTED else value
                 val existing = requestHeadersMap.keys.firstOrNull { it.equals(name, ignoreCase = true) }
                 if (existing != null) {
                     requestHeadersMap[existing] = "${requestHeadersMap[existing]}, $safeValue"
@@ -164,12 +165,6 @@ object WebViewOutputCollector {
     }
 
     fun serializeOutputs(outputs: Map<String, Any?>): String = gson.toJson(outputs)
-
-    private fun isSensitiveRequestHeader(name: String): Boolean =
-        name.equals("Cookie", ignoreCase = true) ||
-            name.equals("Cookie2", ignoreCase = true) ||
-            name.equals("Authorization", ignoreCase = true) ||
-            name.equals("Proxy-Authorization", ignoreCase = true)
 
     /**
      * 超出大小预算的返回值被丢弃，并把 return_value_type 标记为

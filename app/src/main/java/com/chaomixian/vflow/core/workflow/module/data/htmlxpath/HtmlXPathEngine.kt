@@ -39,11 +39,13 @@
 
 package com.chaomixian.vflow.core.workflow.module.data.htmlxpath
 
+import com.google.gson.GsonBuilder
 import org.jsoup.Jsoup
 import org.jsoup.helper.W3CDom
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import java.io.Writer
 import javax.xml.xpath.XPathConstants
 import javax.xml.xpath.XPathExpressionException
 import javax.xml.xpath.XPathFactory
@@ -88,6 +90,16 @@ object HtmlXPathEngine {
     ) {
         val firstValue: String? get() = values.firstOrNull()
         val firstElement: Map<String, Any?>? get() = elements.firstOrNull()
+
+        fun toOutputs(): Map<String, Any?> = linkedMapOf(
+            "first_value" to firstValue,
+            "all_values" to values,
+            "first_element" to firstElement,
+            "all_elements" to elements,
+            "scalar_value" to scalarValue,
+            "match_count" to matchCount.toLong(),
+            "truncated" to truncated
+        )
     }
 
     /** 对 [html] 求值 [xpathExpression]。输入无效时抛出异常。
@@ -124,65 +136,44 @@ object HtmlXPathEngine {
         }.getOrNull()
 
         if (nodeSet != null && nodeSet.length > 0) {
-            val jsoupIndex = buildElementIndex(jsoupDocument, document)
-            val limit = minOf(nodeSet.length, maxMatches.coerceAtLeast(0))
-            val truncated = nodeSet.length > limit
+            val count = nodeSet.length
+            val limit = minOf(count, maxMatches.coerceAtLeast(0))
+            val budget = OutputBudget(maxTotalBytes, count)
             val values = ArrayList<String>(limit)
             val elements = ArrayList<Map<String, Any?>>(limit)
-            var budget = maxTotalBytes.coerceAtLeast(0)
-            var budgetExceeded = false
+            if (limit == 0) return Evaluation(values, elements, null, count, truncated = true)
+            val jsoupIndex = buildElementIndex(jsoupDocument, document)
             for (i in 0 until limit) {
-                if (budget <= 0) {
-                    budgetExceeded = true
-                    break
-                }
                 val node = nodeSet.item(i)
-                val rawValue = nodeToValue(node)
-                val value = truncateUtf8(rawValue, budget)
-                if (value.length != rawValue.length) budgetExceeded = true
-                budget -= utf8Length(value)
-                values.add(value)
-                val info = elementInfo(
-                    node,
-                    jsoupIndex,
-                    minOf(maxElementHtmlBytes.coerceAtLeast(0), budget)
-                )
-                if (info != null) {
-                    if (info.htmlTruncated) budgetExceeded = true
-                    elements.add(info.fields)
-                    val html = info.fields["html"] as? String
-                    if (html != null) {
-                        budget -= utf8Length(html)
-                    }
+                val element = node as? Element
+                val valueCopies = if (values.isEmpty()) 2 else 1
+                val elementCopies = if (elements.isEmpty()) 2 else 1
+                val valueOverhead = valueCopies * JSON_EMPTY_STRING_BYTES + if (i > 0) 1 else 0
+                val elementOverhead = if (element == null) 0 else {
+                    elementCopies * EMPTY_ELEMENT_BYTES + if (elements.isNotEmpty()) 1 else 0
                 }
+                if (!budget.reserve(valueOverhead + elementOverhead)) break
+                values.add(budget.string(nodeToValue(node), valueCopies))
+                if (element != null) {
+                    elements.add(elementInfo(element, jsoupIndex.lookup(element), budget, elementCopies, maxElementHtmlBytes))
+                }
+                if (budget.remaining == 0) break
             }
-            return Evaluation(
-                values = values,
-                elements = elements,
-                scalarValue = null,
-                matchCount = nodeSet.length,
-                truncated = truncated || budgetExceeded
-            )
+            return Evaluation(values, elements, null, count, budget.truncated || values.size < count)
         }
 
-        // 标量回退（count(...)、string(...)、布尔表达式等）。
-        // Scalar fallback (count(...), string(...), boolean expressions,
-        // etc.).
         val scalar = xpath.evaluate(xpathExpression, document)
-        if (scalar.isNullOrEmpty()) {
-            return Evaluation(
-                values = emptyList(),
-                elements = emptyList(),
-                scalarValue = null,
-                matchCount = 0
-            )
+        if (scalar.isNullOrEmpty()) return Evaluation(emptyList(), emptyList(), null, 0)
+        val budget = OutputBudget(maxTotalBytes, 1)
+        if (maxMatches <= 0 || !budget.reserve(3 * JSON_EMPTY_STRING_BYTES)) {
+            return Evaluation(emptyList(), emptyList(), null, 1, truncated = true)
         }
-        return Evaluation(
-            values = listOf(scalar),
-            elements = emptyList(),
-            scalarValue = typedScalar(scalar),
-            matchCount = 1
-        )
+        val typed = typedScalar(scalar)
+        if (typed !is String && budget.reserveIfFits(2L * jsonStringBytes(scalar) + typed.toString().length)) {
+            return Evaluation(listOf(scalar), emptyList(), typed, 1)
+        }
+        val value = budget.string(scalar, copies = 3)
+        return Evaluation(listOf(value), emptyList(), value, 1, budget.truncated || typed !is String)
     }
 
     /**
@@ -237,67 +228,188 @@ object HtmlXPathEngine {
         return rawValue?.trim().orEmpty()
     }
 
-    /**
-     * 把匹配到的 W3C *元素* 节点映射为可序列化的字典。
-     * 属性与文本匹配是纯值结果，返回 null。
-     *
-     * Maps a matched W3C *element* node to a serializable dictionary.
-     * Attribute and text matches are plain value results and return
-     * null.
-     */
-    internal data class ElementInfo(
-        val fields: Map<String, Any?>,
-        val htmlTruncated: Boolean
-    )
-
-    internal fun elementInfo(
-        node: Node,
-        index: ElementIndex?,
-        maxHtmlBytes: Int = Int.MAX_VALUE
-    ): ElementInfo? {
-        if (node.nodeType != Node.ELEMENT_NODE) return null
-        val element = node as? Element ?: return null
-        val jsoupElement = index?.lookup(element)
-        val attributes = LinkedHashMap<String, Any?>()
+    private fun elementInfo(
+        element: Element,
+        jsoupElement: org.jsoup.nodes.Element?,
+        budget: OutputBudget,
+        copies: Int,
+        maxHtmlBytes: Int
+    ): Map<String, Any?> {
+        val tag = budget.string(element.nodeName.lowercase(), copies)
+        val attributes = LinkedHashMap<String, String>()
         val namedNodeMap = element.attributes
         for (i in 0 until namedNodeMap.length) {
             val attr = namedNodeMap.item(i)
-            if (!attr.nodeName.startsWith("xmlns")) {
-                attributes[attr.nodeName] = attr.nodeValue
+            if (attr.nodeName.startsWith("xmlns")) continue
+            // Keep attribute names intact. Reserve the key, quotes, colon and comma
+            // before spending the remaining budget on the value.
+            val overhead = jsonStringBytes(attr.nodeName) + 5 + if (attributes.isEmpty()) 0 else 1
+            if (!budget.reserve(overhead * copies)) break
+            attributes[attr.nodeName] = budget.string(attr.nodeValue, copies)
+        }
+        val rawText = if (budget.remaining < copies) {
+            if (element.hasChildNodes()) budget.truncated = true
+            ""
+        } else {
+            jsoupElement?.text() ?: (element.textContent ?: "").replace(Regex("\\s+"), " ").trim()
+        }
+        val text = budget.string(rawText, copies)
+        val html = budget.html(copies, maxHtmlBytes) { writer ->
+            if (jsoupElement != null) {
+                jsoupElement.outerHtml(writer)
+            } else {
+                try {
+                    javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(
+                        javax.xml.transform.dom.DOMSource(element),
+                        javax.xml.transform.stream.StreamResult(writer)
+                    )
+                } catch (e: javax.xml.transform.TransformerException) {
+                    if (generateSequence(e as Throwable) { it.cause }.any { it is OutputLimitReached }) throw e
+                    writer.append(element.textContent?.trim().orEmpty())
+                }
             }
         }
-        // jsoup 的 text() 规范化空白并跳过注释；DOM 回退手动规范化空白
-        // （textContent 保留注释）。
-        // jsoup's text() normalizes whitespace and skips comments; the DOM
-        // fallback normalizes whitespace manually (textContent keeps
-        // comments).
-        val text = jsoupElement?.text()
-            ?: (element.textContent ?: "").replace(Regex("\\s+"), " ").trim()
-        val rawSerialized = jsoupElement?.outerHtml()
-            ?: serializeDomElement(element)
-        val serialized = truncateUtf8(rawSerialized, maxHtmlBytes.coerceAtLeast(0))
-        return ElementInfo(
-            fields = linkedMapOf(
-                "tag_name" to element.nodeName.lowercase(),
-                "text" to text,
-                "html" to serialized,
-                "attributes" to attributes
-            ),
-            htmlTruncated = serialized.length != rawSerialized.length
-        )
+        return linkedMapOf("tag_name" to tag, "text" to text, "html" to html, "attributes" to attributes)
     }
 
-    /** 用标准转换器序列化 DOM 元素（回退路径）。
-     *  Serializes a DOM element with the standard transformer (fallback
-     *  path). */
-    private fun serializeDomElement(element: Element): String = try {
-        val sw = java.io.StringWriter()
-        javax.xml.transform.TransformerFactory.newInstance()
-            .newTransformer()
-            .transform(javax.xml.transform.dom.DOMSource(element), javax.xml.transform.stream.StreamResult(sw))
-        sw.toString()
-    } catch (_: Exception) {
-        element.textContent?.trim().orEmpty()
+    // Charge compact JSON bytes (including Gson escapes) to the same budget as
+    // the lists and their first_* mirrors. The fixed output envelope always exists.
+    private val gson = GsonBuilder().serializeNulls().create()
+    private const val JSON_EMPTY_STRING_BYTES = 2
+    private val EMPTY_ELEMENT_BYTES = gson.toJson(
+        linkedMapOf("tag_name" to "", "text" to "", "html" to "", "attributes" to emptyMap<String, String>())
+    ).length
+
+    private class OutputBudget(maxBytes: Int, count: Int) {
+        var remaining = (maxBytes.coerceAtLeast(0) - gson.toJson(
+            Evaluation(emptyList(), emptyList(), null, count).toOutputs()
+        ).length).coerceAtLeast(0)
+            private set
+        var truncated = false
+
+        fun reserve(bytes: Long): Boolean {
+            val fits = reserveIfFits(bytes)
+            if (!fits) truncated = true
+            return fits
+        }
+
+        fun reserve(bytes: Int): Boolean = reserve(bytes.toLong())
+
+        fun reserveIfFits(bytes: Long): Boolean {
+            if (bytes > remaining) return false
+            remaining -= bytes.toInt()
+            return true
+        }
+
+        fun string(raw: String, copies: Int): String {
+            val writer = BoundedWriter(remaining / copies)
+            try {
+                writer.append(raw)
+                writer.close()
+            } catch (_: OutputLimitReached) {
+                truncated = true
+            }
+            reserve(writer.jsonBytes * copies)
+            return writer.toString()
+        }
+
+        fun html(copies: Int, maxHtmlBytes: Int, serialize: (Writer) -> Unit): String {
+            val writer = BoundedWriter(remaining / copies, maxHtmlBytes.coerceAtLeast(0))
+            try {
+                serialize(writer)
+                writer.close()
+            } catch (e: Exception) {
+                if (generateSequence(e as Throwable) { it.cause }.none { it is OutputLimitReached }) throw e
+                truncated = true
+            }
+            reserve(writer.jsonBytes * copies)
+            return writer.toString()
+        }
+    }
+
+    private class OutputLimitReached : RuntimeException(null, null, false, false)
+
+    /** Stops jsoup/DOM serialization as soon as the retained prefix fills the budget. */
+    private class BoundedWriter(private val jsonLimit: Int, private val utf8Limit: Int = Int.MAX_VALUE) : Writer() {
+        private val content = StringBuilder()
+        var jsonBytes = 0
+            private set
+        private var utf8Bytes = 0
+        private var highSurrogate: Char? = null
+
+        override fun append(c: Char): Writer {
+            val high = highSurrogate
+            highSurrogate = null
+            if (high != null) {
+                if (c.isLowSurrogate()) {
+                    appendCodePoint(Character.toCodePoint(high, c))
+                    return this
+                }
+                appendCodePoint(high.code)
+            }
+            if (c.isHighSurrogate()) highSurrogate = c else appendCodePoint(c.code)
+            return this
+        }
+
+        override fun append(value: CharSequence?): Writer {
+            val text = value ?: "null"
+            return append(text, 0, text.length)
+        }
+
+        override fun append(value: CharSequence?, start: Int, end: Int): Writer {
+            val text = value ?: "null"
+            for (i in start until end) append(text[i])
+            return this
+        }
+
+        override fun write(cbuf: CharArray, off: Int, len: Int) {
+            for (i in off until off + len) append(cbuf[i])
+        }
+
+        override fun write(str: String, off: Int, len: Int) {
+            append(str, off, off + len)
+        }
+
+        private fun appendCodePoint(codePoint: Int) {
+            val json = jsonCodePointBytes(codePoint)
+            val utf8 = utf8CodePointBytes(codePoint)
+            if (json > jsonLimit - jsonBytes || utf8 > utf8Limit - utf8Bytes) throw OutputLimitReached()
+            content.appendCodePoint(codePoint)
+            jsonBytes += json
+            utf8Bytes += utf8
+        }
+
+        override fun flush() = Unit
+        override fun close() {
+            highSurrogate?.let { appendCodePoint(it.code) }
+            highSurrogate = null
+        }
+
+        override fun toString(): String = content.toString()
+    }
+
+    private fun jsonStringBytes(value: String): Long {
+        var bytes = 0L
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            bytes += jsonCodePointBytes(codePoint)
+            index += Character.charCount(codePoint)
+        }
+        return bytes
+    }
+
+    private fun jsonCodePointBytes(codePoint: Int): Int = when (codePoint) {
+        '\b'.code, '\t'.code, '\n'.code, '\r'.code, 12, '"'.code, '\\'.code -> 2
+        in 0..31, '<'.code, '>'.code, '&'.code, '='.code, 39, 0x2028, 0x2029 -> 6
+        else -> utf8CodePointBytes(codePoint)
+    }
+
+    private fun utf8CodePointBytes(codePoint: Int): Int = when (codePoint) {
+        in 0..0x7f, in 0xd800..0xdfff -> 1
+        in 0x80..0x7ff -> 2
+        in 0x800..0xffff -> 3
+        else -> 4
     }
 
     /**
@@ -374,25 +486,4 @@ object HtmlXPathEngine {
 
     enum class ErrorKind { XPATH, PARSE }
 
-    /** 不切断 UTF-8 字符地截断到字节预算。
-     *  Truncates to a byte budget without cutting a UTF-8 character. */
-    internal fun truncateUtf8(value: String, maxBytes: Int): String {
-        if (maxBytes <= 0) return ""
-        if (utf8Length(value) <= maxBytes) return value
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        var end = maxBytes.coerceAtMost(bytes.size)
-        while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) end--
-        return String(bytes, 0, end, Charsets.UTF_8)
-    }
-
-    internal fun utf8Length(value: String): Int {
-        var ascii = true
-        for (c in value) {
-            if (c.code > 0x7F) {
-                ascii = false
-                break
-            }
-        }
-        return if (ascii) value.length else value.toByteArray(Charsets.UTF_8).size
-    }
 }

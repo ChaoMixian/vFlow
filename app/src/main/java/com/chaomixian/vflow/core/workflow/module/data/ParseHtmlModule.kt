@@ -186,17 +186,7 @@ class ParseHtmlModule : BaseModule() {
                 appContext.getString(R.string.msg_vflow_data_parse_html_done, evaluation.matchCount)
             ))
 
-            ExecutionResult.Success(
-                mapOf(
-                    "first_value" to evaluation.firstValue,
-                    "all_values" to evaluation.values,
-                    "first_element" to evaluation.firstElement,
-                    "all_elements" to evaluation.elements,
-                    "scalar_value" to evaluation.scalarValue,
-                    "match_count" to evaluation.matchCount.toLong(),
-                    "truncated" to evaluation.truncated
-                )
-            )
+            ExecutionResult.Success(evaluation.toOutputs())
         } catch (e: XPathExpressionException) {
             ExecutionResult.Failure(
                 appContext.getString(R.string.error_vflow_data_parse_html_xpath_error),

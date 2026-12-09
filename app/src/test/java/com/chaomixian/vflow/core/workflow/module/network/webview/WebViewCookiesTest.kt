@@ -172,7 +172,7 @@ class CookieCollectorTest {
         val output = collector.toOutputList()
 
         val sid = output.first { it["name"] == "sid" }
-        assertEquals("1", sid["value"])
+        assertEquals(WebViewOutputCollector.REDACTED, sid["value"])
         assertEquals("example.com", sid["domain"])
         assertEquals("/", sid["path"])
         assertNotNull(sid["expiry"])
@@ -180,7 +180,7 @@ class CookieCollectorTest {
         assertEquals(true, sid["http_only"])
 
         val jsVar = output.first { it["name"] == "jsVar" }
-        assertEquals("7", jsVar["value"])
+        assertEquals(WebViewOutputCollector.REDACTED, jsVar["value"])
         assertNull(jsVar["expiry"])
         assertEquals(false, jsVar["secure"])
         assertEquals(false, jsVar["http_only"])

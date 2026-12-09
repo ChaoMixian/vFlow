@@ -113,6 +113,18 @@ class WebViewOutputCollectorTest {
     }
 
     @Test
+    fun `custom credential names are redacted in request and response headers`() {
+        val names = listOf("X-Api-Key", "X_Access_TOKEN", "x-client-secret", "X-Session-Id", "Authorization")
+        val source = names.map { it to "private-value" } + ("X-Trace" to "visible")
+        val outputs = WebViewOutputCollector.buildOutputs(snapshot(headers = source, requestHeaders = source))
+        for (field in listOf("request_headers", "response_headers")) {
+            val headers = outputs[field] as Map<*, *>
+            names.forEach { assertEquals(WebViewOutputCollector.REDACTED, headers[it]) }
+            assertEquals("visible", headers["X-Trace"])
+        }
+    }
+
+    @Test
     fun `request headers default to an empty map when unavailable`() {
         val outputs = WebViewOutputCollector.buildOutputs(snapshot(requestHeaders = null))
         assertEquals(emptyMap<String, Any?>(), outputs["request_headers"])

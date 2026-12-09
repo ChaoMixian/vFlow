@@ -1300,7 +1300,7 @@
 
     <!-- vflow.network.webview -->
     <string name="module_vflow_network_webview_name">Open Web Page (WebView)</string>
-    <string name="module_vflow_network_webview_desc">Open a page in an embedded WebView and return the request/response headers, response, cookies and JS results after confirmation</string>
+    <string name="module_vflow_network_webview_desc">Open a page in an embedded WebView and return headers, the response, cookies with redacted values, and JS results</string>
     <string name="param_vflow_network_webview_url_name">URL</string>
     <string name="param_vflow_network_webview_method_name">Method</string>
     <string name="param_vflow_network_webview_headers_name">Headers</string>
@@ -1323,7 +1323,7 @@
     <string name="error_vflow_network_webview_param_error">Parameter Error</string>
     <string name="error_vflow_network_webview_empty_url">URL cannot be empty</string>
     <string name="error_vflow_network_webview_invalid_url">Invalid URL</string>
-    <string name="error_vflow_network_webview_invalid_headers">Invalid headers: %s</string>
+    <string name="error_vflow_network_webview_invalid_headers">Invalid request headers</string>
     <string name="error_vflow_network_webview_invalid_method">Unsupported HTTP method: %s</string>
     <string name="error_vflow_network_webview_invalid_return_variable">Invalid return variable name: %s</string>
     <string name="error_vflow_network_webview_network_error">Network Error</string>
