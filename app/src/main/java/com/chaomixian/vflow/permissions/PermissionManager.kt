@@ -133,7 +133,7 @@ object PermissionManager {
     val STORAGE = Permission(
         id = "vflow.permission.STORAGE",
         name = "文件访问权限",
-        description = "允许应用读写 /sdcard/vFlow 目录下的脚本和资源文件。",
+        description = "允许应用读写 /sdcard/vFlow 下的脚本、资源和日志。无此权限时，执行日志保存在应用内部。",
         type = PermissionType.SPECIAL, // 改为 SPECIAL，因为 Android 11+ 需要跳转设置
         // 兼容旧版本
         runtimePermissions = listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),

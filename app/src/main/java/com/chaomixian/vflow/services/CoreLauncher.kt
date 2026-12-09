@@ -98,7 +98,12 @@ object CoreLauncher {
             }
 
             // 2. 准备日志文件
-            val logFile = File(StorageManager.logsDir, "server_process.log")
+            val logsDir = StorageManager.getOrCreateDirectory(StorageManager.logsDir) ?: return LaunchResult(
+                success = false,
+                mode = finalMode,
+                error = "无法创建 vFlowCore 日志目录"
+            )
+            val logFile = File(logsDir, "server_process.log")
 
             // 3. 构建启动命令
             val command = buildLaunchCommand(dexFile, logFile, finalMode, context)

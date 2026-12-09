@@ -788,6 +788,7 @@
     <string name="text_execution_success">正常に実行されました</string>
     <string name="text_execution_details">実装の詳細</string>
     <string name="text_no_detailed_logs">詳細なログはまだありません</string>
+    <string name="execution_log_storage_unavailable">詳細ログを保存できません。空き容量を増やすか、システム設定で vFlow にすべてのファイルへのアクセスを許可してください。</string>
     <string name="text_float_window">フローティングウィンドウ</string>
     <string name="text_activity_not_exported">このアクティビティはエクスポートされないため、通常の方法では開始できない可能性があります</string>
     <string name="text_recording_status">録音中... 0s | 0件のイベント</string>
@@ -1121,7 +1122,7 @@
     <string name="permission_name_notification_policy">アクセスを妨げないでください</string>
     <string name="permission_desc_notification_policy">アプリがシステムの「おやすみモード」をオン、オフ、または切り替えることを許可します。</string>
     <string name="permission_name_storage">ファイルアクセス権限</string>
-    <string name="permission_desc_storage">アプリケーションが /sdcard/vFlow ディレクトリ内のスクリプトとリソース ファイルを読み書きできるようにします。</string>
+    <string name="permission_desc_storage">vFlow が /sdcard/vFlow 内のスクリプト、リソース、ログを読み書きできるようにします。権限がない場合、実行ログはアプリ内に保存されます。</string>
     <string name="permission_name_sms">SMS 権限</string>
     <string name="permission_desc_sms">テキスト メッセージを受信して読み取って、対応するワークフローをトリガーするために使用されます。この権限グループには、テキスト メッセージの受信と読み取りが含まれます。</string>
     <string name="permission_name_bluetooth">Bluetooth の許可</string>

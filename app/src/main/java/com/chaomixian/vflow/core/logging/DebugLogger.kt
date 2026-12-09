@@ -45,7 +45,7 @@ object DebugLogger {
         try {
             val markerFile = File(StorageManager.logsDir, MARKER_FILENAME)
             if (enabled) {
-                if (!markerFile.exists()) {
+                if (!markerFile.exists() && StorageManager.getOrCreateDirectory(StorageManager.logsDir) != null) {
                     markerFile.createNewFile()
                 }
             } else {

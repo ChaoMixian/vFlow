@@ -844,6 +844,7 @@
     <string name="text_execution_success">执行成功</string>
     <string name="text_execution_details">执行细节</string>
     <string name="text_no_detailed_logs">暂无详细日志</string>
+    <string name="execution_log_storage_unavailable">无法保存详细日志。请释放存储空间，或在系统设置中允许 vFlow 访问所有文件。</string>
     <string name="text_float_window">悬浮窗</string>
     <string name="text_activity_not_exported">此 Activity 未导出，常规方式可能无法启动</string>
     <string name="text_recording_status">录制中... 0s | 0 事件</string>
@@ -1181,7 +1182,7 @@
     <string name="permission_name_notification_policy">勿扰访问权限</string>
     <string name="permission_desc_notification_policy">允许应用开启、关闭或切换系统免打扰模式。</string>
     <string name="permission_name_storage">文件访问权限</string>
-    <string name="permission_desc_storage">允许应用读写 /sdcard/vFlow 目录下的脚本和资源文件。</string>
+    <string name="permission_desc_storage">允许应用读写 /sdcard/vFlow 下的脚本、资源和日志。无此权限时，执行日志保存在应用内部。</string>
     <string name="permission_name_sms">短信权限</string>
     <string name="permission_desc_sms">用于接收和读取短信，以触发相应的工作流。此权限组包含接收、读取短信。</string>
     <string name="permission_name_bluetooth">蓝牙权限</string>
