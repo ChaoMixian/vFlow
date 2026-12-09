@@ -12,7 +12,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 
-internal const val MAX_REQUEST_BODY_BYTES = 1024 * 1024
+internal const val MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 
 internal class RequestBodyException(val status: Status, message: String) : RuntimeException(message)
 

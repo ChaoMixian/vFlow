@@ -35,6 +35,9 @@ class RequestBodyTest {
     private val handler = object : BaseHandler(RateLimiter(), gson) {
         fun parse(session: NanoHTTPD.IHTTPSession): ExecuteWorkflowRequest? =
             parseRequestBody(session, ExecuteWorkflowRequest::class.java)
+
+        fun parseImport(session: NanoHTTPD.IHTTPSession): ImportWorkflowDataRequest? =
+            parseRequestBody(session, ImportWorkflowDataRequest::class.java)
     }
 
     @Test
@@ -90,6 +93,20 @@ class RequestBodyTest {
             }
             assertEquals(Status.PAYLOAD_TOO_LARGE, error.status)
         }
+    }
+
+    @Test
+    fun `a workflow import just under 8 MiB parses successfully`() {
+        val prefix = """{"workflow":{"name":"大工作流","description":"""".encodeToByteArray()
+        val suffix = "\"}}".encodeToByteArray()
+        val body = ByteArray(8 * 1024 * 1024 - 1) { 'x'.code.toByte() }
+        prefix.copyInto(body)
+        suffix.copyInto(body, destinationOffset = body.size - suffix.size)
+
+        val workflow = handler.parseImport(Session.withBody(body))?.workflow
+
+        assertEquals("大工作流", workflow?.name)
+        assertEquals(body.size - prefix.size - suffix.size, workflow?.description?.length)
     }
 
     @Test
