@@ -6,7 +6,9 @@ import android.content.Intent
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.chaomixian.vflow.core.logging.DebugLogger
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 
 /**
@@ -16,6 +18,11 @@ object ServiceStateBus {
 
     // 使用弱引用来持有服务实例，防止内存泄漏
     private var accessibilityServiceRef: WeakReference<AccessibilityService>? = null
+
+    // Each callback gets a fresh identity so a reconnect cannot be conflated with the previous connection.
+    internal class AccessibilityConnection(val isConnected: Boolean)
+    private val _accessibilityConnection = MutableStateFlow<AccessibilityConnection?>(null)
+    internal val accessibilityConnection = _accessibilityConnection.asStateFlow()
 
     // 创建一个 SharedFlow 用于广播窗口变化事件 (包名, 类名)
     private val _windowChangeEventFlow = MutableSharedFlow<Pair<String, String>>()
@@ -50,6 +57,7 @@ object ServiceStateBus {
     fun onAccessibilityServiceConnected(context: Context, service: AccessibilityService) {
         val previousRef = accessibilityServiceRef?.get()
         accessibilityServiceRef = WeakReference(service)
+        _accessibilityConnection.value = AccessibilityConnection(isConnected = true)
         DebugLogger.d(
             "ServiceStateBus",
             "无障碍服务状态更新: connected=true previous=${previousRef?.javaClass?.simpleName}@${previousRef?.let { Integer.toHexString(System.identityHashCode(it)) } ?: "null"} current=${service.javaClass.simpleName}@${Integer.toHexString(System.identityHashCode(service))}"
@@ -61,6 +69,7 @@ object ServiceStateBus {
         val previousRef = accessibilityServiceRef?.get()
         accessibilityServiceRef?.clear()
         accessibilityServiceRef = null
+        _accessibilityConnection.value = AccessibilityConnection(isConnected = false)
         lastWindowClassName = null
         lastWindowPackageName = null
         lastActivityClassName = null

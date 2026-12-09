@@ -4,68 +4,93 @@ import android.content.Context
 import android.view.accessibility.AccessibilityNodeInfo
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.types.complex.VScreenElement
-import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.core.workflow.model.TriggerSpec
-import com.chaomixian.vflow.core.workflow.module.triggers.*
+import com.chaomixian.vflow.core.workflow.module.triggers.GKDTriggerState
+import com.chaomixian.vflow.core.workflow.module.triggers.ResolvedGKDRule
 import com.chaomixian.vflow.core.workflow.module.triggers.RuleExecutionState
 import com.chaomixian.vflow.services.ServiceStateBus
-import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import com.google.gson.JsonArray as GsonJsonArray
-import com.google.gson.JsonElement as GsonJsonElement
-import com.google.gson.JsonObject as GsonJsonObject
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import li.songe.json5.Json5
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import li.songe.selector.FastQuery
 import li.songe.selector.MatchOption
 import li.songe.selector.QueryContext
 import li.songe.selector.Selector
 import li.songe.selector.Transform
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * GKD订阅触发器处理器
  * 解析 gkd 格式的订阅规则，监听页面变化并触发工作流
  */
-class GKDTriggerHandler : ListeningTriggerHandler() {
+class GKDTriggerHandler : BaseTriggerHandler() {
 
     companion object {
         private const val TAG = "GKDTriggerHandler"
-        private const val RULES_DIR = "gkd_rules"
     }
 
-    // 存储所有工作流的状态
-    private val triggerStates = CopyOnWriteArrayList<GKDTriggerState>()
+    // TriggerService can register triggers on either the main thread or its permission-recovery scope.
+    private val lifecycleLock = Any()
+    private val triggers = linkedMapOf<String, TriggerSpec>()
+    private var listeningJob: Job? = null
+    private var loadJob: Job? = null
+    private var loadConnection: ServiceStateBus.AccessibilityConnection? = null
 
-    // Transform 实例
+    @Volatile
+    private var triggerStates = emptyList<GKDTriggerState>()
+
     private val transform = createTransform()
 
-    // 监听Job
-    private var listeningJob: Job? = null
+    override fun addTrigger(context: Context, trigger: TriggerSpec) {
+        synchronized(lifecycleLock) {
+            if (!triggerScope.isActive) return
+            val previous = triggers.put(trigger.triggerId, trigger)
+            if (previous != null) {
+                triggerStates = triggerStates.filterNot { it.trigger.triggerId == trigger.triggerId }
+                cancelLoad()
+            }
+            if (listeningJob == null) startListening(context)
+            scheduleLoad()
+        }
+    }
 
-    override fun startListening(context: Context) {
-        DebugLogger.d(TAG, "开始监听 GKD 订阅规则")
+    override fun removeTrigger(context: Context, triggerId: String) {
+        synchronized(lifecycleLock) {
+            if (triggers.remove(triggerId) == null) return
+            triggerStates = triggerStates.filterNot { it.trigger.triggerId == triggerId }
+            cancelLoad()
+            if (triggers.isEmpty()) {
+                listeningJob?.cancel()
+                listeningJob = null
+            } else {
+                scheduleLoad()
+            }
+        }
+    }
 
-        syncTriggerStates()
+    override fun stop(context: Context) {
+        synchronized(lifecycleLock) {
+            super.stop(context)
+            triggers.clear()
+            triggerStates = emptyList()
+            cancelLoad()
+            listeningJob = null
+        }
+    }
 
+    private fun startListening(context: Context) {
         listeningJob = triggerScope.launch {
+            val listener = coroutineContext[Job]
+            launch {
+                ServiceStateBus.accessibilityConnection.collect {
+                    synchronized(lifecycleLock) {
+                        if (listeningJob === listener) scheduleLoad()
+                    }
+                }
+            }
             launch {
                 ServiceStateBus.windowChangeEventFlow.collect { (packageName, className) ->
                     DebugLogger.d(TAG, "收到窗口变化事件: $packageName / $className")
@@ -81,38 +106,46 @@ class GKDTriggerHandler : ListeningTriggerHandler() {
         }
     }
 
-    override fun stopListening(context: Context) {
-        DebugLogger.d(TAG, "停止监听 GKD 订阅规则")
-        listeningJob?.cancel()
-        listeningJob = null
-        triggerStates.clear()
-    }
+    // Called with lifecycleLock held. Failed subscriptions can retry on the next window event.
+    private fun scheduleLoad() {
+        val connection = ServiceStateBus.accessibilityConnection.value
+        if (connection !== loadConnection) cancelLoad()
+        if (loadJob?.isActive == true || triggers.size == triggerStates.size || connection?.isConnected == false) return
 
-    /**
-     * 同步 triggerStates 与 listeningTriggers
-     */
-    private fun syncTriggerStates() {
-        val currentTriggerIds = listeningTriggers.map { it.triggerId }.toSet()
-
-        triggerStates.removeAll { state ->
-            !currentTriggerIds.contains(state.trigger.triggerId)
-        }
-
-        for (trigger in listeningTriggers) {
-            if (triggerStates.none { it.trigger.triggerId == trigger.triggerId }) {
-                val state = createTriggerState(trigger)
-                if (state != null) {
-                    triggerStates.add(state)
-                    DebugLogger.d(TAG, "加载工作流 '${trigger.workflowName}' 的 GKD 规则")
+        loadConnection = connection
+        val attemptedIds = triggerStates.mapTo(mutableSetOf()) { it.trigger.triggerId }
+        loadJob = triggerScope.launch {
+            while (true) {
+                val trigger = synchronized(lifecycleLock) {
+                    ensureActive()
+                    if (connection !== ServiceStateBus.accessibilityConnection.value) return@launch
+                    triggers.values.firstOrNull { it.triggerId !in attemptedIds }
+                        ?: run {
+                            loadJob = null
+                            return@launch
+                        }
                 }
+                attemptedIds.add(trigger.triggerId)
+                val state = createTriggerState(trigger) ?: continue
+                synchronized(lifecycleLock) {
+                    ensureActive()
+                    if (connection !== ServiceStateBus.accessibilityConnection.value) return@launch
+                    triggerStates = triggerStates + state
+                }
+                DebugLogger.d(TAG, "加载工作流 '${trigger.workflowName}' 的 GKD 规则")
             }
         }
+    }
+
+    private fun cancelLoad() {
+        loadJob?.cancel()
+        loadJob = null
     }
 
     /**
      * 创建触发器状态
      */
-    private fun createTriggerState(trigger: TriggerSpec): GKDTriggerState? {
+    private suspend fun createTriggerState(trigger: TriggerSpec): GKDTriggerState? {
         val config = trigger.parameters
 
         val rules = mutableListOf<ResolvedGKDRule>()
@@ -121,15 +154,21 @@ class GKDTriggerHandler : ListeningTriggerHandler() {
         val subscriptionUrl = config["subscriptionUrl"] as? String
         if (!subscriptionUrl.isNullOrBlank()) {
             DebugLogger.d(TAG, "工作流 '${trigger.workflowName}' 从订阅 URL 加载: $subscriptionUrl")
-            val parsedRules = downloadAndParseSubscription(subscriptionUrl, getRulesDir())
+            val parsedRules = GKDSubscriptionLoader.loadRemote(subscriptionUrl, GKDSubscriptionLoader.rulesDirectory)
             DebugLogger.d(TAG, "工作流 '${trigger.workflowName}' 解析到 ${parsedRules.size} 条规则")
             rules.addAll(parsedRules)
         }
 
         // 2. 从文件加载
+        currentCoroutineContext().ensureActive()
         val subscriptionFile = config["subscriptionFile"] as? String
         if (!subscriptionFile.isNullOrBlank()) {
-            val fileRules = loadRulesFromFile(subscriptionFile)
+            val file = if (subscriptionFile.startsWith("/")) {
+                File(subscriptionFile)
+            } else {
+                File(GKDSubscriptionLoader.rulesDirectory, subscriptionFile)
+            }
+            val fileRules = GKDSubscriptionLoader.loadFile(file)
             rules.addAll(fileRules)
         }
 
@@ -142,404 +181,17 @@ class GKDTriggerHandler : ListeningTriggerHandler() {
     }
 
     /**
-     * 下载并解析远程订阅
-     * 使用缓存避免重复下载
-     */
-    private fun downloadAndParseSubscription(url: String, rulesDir: File): List<ResolvedGKDRule> {
-        // 生成缓存文件名（使用 URL 的 hash 作为文件名）
-        val fileName = "subscription_${url.hashCode()}.json"
-        val file = File(rulesDir, fileName)
-
-        // 检查缓存是否存在且有效（1小时内有效）
-        val cacheValid = file.exists() && (System.currentTimeMillis() - file.lastModified()) < 3600000
-
-        if (cacheValid) {
-            DebugLogger.d(TAG, "使用缓存的订阅: ${file.absolutePath}")
-            return try {
-                val content = file.readText()
-                if (content.isNotEmpty()) {
-                    parseSubscriptionContent(content)
-                } else {
-                    emptyList()
-                }
-            } catch (e: Exception) {
-                DebugLogger.e(TAG, "读取缓存失败，尝试重新下载", e)
-                downloadSubscription(url, file)
-            }
-        }
-
-        // 缓存不存在或已过期，下载订阅
-        return downloadSubscription(url, file)
-    }
-
-    /**
-     * 实际执行下载操作
-     * 在后台线程执行网络请求
-     */
-    private fun downloadSubscription(url: String, file: File): List<ResolvedGKDRule> {
-        DebugLogger.d(TAG, "开始下载订阅: $url")
-
-        return runBlocking(Dispatchers.IO) {
-            try {
-                val client = OkHttpClient.Builder().build()
-                val request = Request.Builder().url(url).build()
-                val response = client.newCall(request).execute()
-
-                DebugLogger.d(TAG, "响应码: ${response.code}")
-
-                if (!response.isSuccessful) {
-                    DebugLogger.e(TAG, "下载订阅失败: ${response.code}")
-                    return@runBlocking emptyList<ResolvedGKDRule>()
-                }
-
-                val body = response.body
-                if (body == null) {
-                    DebugLogger.e(TAG, "响应体为空")
-                    return@runBlocking emptyList<ResolvedGKDRule>()
-                }
-
-                val content = body.string()
-                DebugLogger.d(TAG, "下载内容长度: ${content.length}")
-
-                if (content.isEmpty()) {
-                    DebugLogger.e(TAG, "订阅内容为空")
-                    return@runBlocking emptyList<ResolvedGKDRule>()
-                }
-
-                // 保存到文件
-                file.writeText(content)
-                DebugLogger.d(TAG, "已保存订阅到: ${file.absolutePath}")
-
-                // 解析
-                parseSubscriptionContent(content)
-            } catch (e: Exception) {
-                DebugLogger.e(TAG, "下载订阅失败: ${e.message}", e)
-                // 如果下载失败且有缓存文件，尝试使用缓存
-                if (file.exists()) {
-                    DebugLogger.d(TAG, "下载失败，尝试使用旧缓存")
-                    return@runBlocking try {
-                        val content = file.readText()
-                        if (content.isNotEmpty()) {
-                            parseSubscriptionContent(content)
-                        } else {
-                            emptyList()
-                        }
-                    } catch (e2: Exception) {
-                        DebugLogger.e(TAG, "读取旧缓存也失败", e2)
-                        emptyList()
-                    }
-                }
-                emptyList()
-            }
-        }
-    }
-
-    /**
-     * 解析订阅内容
-     */
-    private fun parseSubscriptionContent(content: String): List<ResolvedGKDRule> {
-        // 验证输入
-        val trimmed = content.trim()
-        if (trimmed.isEmpty() || trimmed.length < 10) {
-            DebugLogger.w(TAG, "订阅内容为空或过短")
-            return emptyList()
-        }
-
-        return try {
-            // 使用 Json5 解析（支持单引号、注释等）
-            val jsonElement = Json5.parseToJson5Element(trimmed)
-            parseJsonElement(jsonElement)
-        } catch (e: Exception) {
-            DebugLogger.e(TAG, "解析订阅内容失败: ${trimmed.take(100)}", e)
-            emptyList()
-        }
-    }
-
-    /**
-     * 解析 JSON 元素
-     */
-    private fun parseJsonElement(jsonElement: JsonElement): List<ResolvedGKDRule> {
-        val rules = mutableListOf<ResolvedGKDRule>()
-
-        if (jsonElement !is JsonObject) {
-            DebugLogger.w(TAG, "JSON 根元素不是对象")
-            return rules
-        }
-        val rootObj = jsonElement
-
-        DebugLogger.d(TAG, "解析根对象，字段: ${rootObj.keys}")
-
-        // 解析 apps
-        val appsElement = rootObj["apps"]
-        if (appsElement is JsonArray) {
-            DebugLogger.d(TAG, "apps 数组元素数量: ${appsElement.size}")
-            appsElement.forEachIndexed { index, appJson ->
-                if (appJson !is JsonObject) {
-                    DebugLogger.w(TAG, "app[$index] 不是对象")
-                    return@forEachIndexed
-                }
-                val appObj = appJson
-
-                // 检查 app 级别的启用状态
-                val appEnable = appObj["enable"]?.jsonPrimitive?.booleanOrNull
-                if (appEnable != null && !appEnable) {
-                    DebugLogger.d(TAG, "app[$index] 已禁用，跳过")
-                    return@forEachIndexed
-                }
-
-                val appId = appObj["id"]?.jsonPrimitive?.content ?: run {
-                    DebugLogger.w(TAG, "app[$index] 缺少 id 字段")
-                    return@forEachIndexed
-                }
-                val appName = appObj["name"]?.jsonPrimitive?.content
-
-                val groupsElement = appObj["groups"]
-                if (groupsElement is JsonArray) {
-                    groupsElement.forEachIndexed { gIndex, groupJson ->
-                        if (groupJson !is JsonObject) {
-                            DebugLogger.w(TAG, "app[$appId].groups[$gIndex] 不是对象")
-                            return@forEachIndexed
-                        }
-                        val groupObj = groupJson
-
-                        // 检查 group 级别的启用状态
-                        val groupEnable = groupObj["enable"]?.jsonPrimitive?.booleanOrNull
-                        if (groupEnable != null && !groupEnable) {
-                            DebugLogger.d(TAG, "app[$appId].groups[$gIndex] 已禁用，跳过")
-                            return@forEachIndexed
-                        }
-
-                        val groupName = groupObj["name"]?.jsonPrimitive?.content ?: "未命名"
-
-                        val rulesElement = groupObj["rules"]
-                        if (rulesElement is JsonArray) {
-                            rulesElement.forEachIndexed { rIndex, ruleJson ->
-                                if (ruleJson !is JsonObject) {
-                                    DebugLogger.w(TAG, "app[$appId].$groupName.rules[$rIndex] 不是对象")
-                                    return@forEachIndexed
-                                }
-                                val ruleObj = ruleJson
-
-                                // 检查 rule 级别的启用状态
-                                val ruleEnable = ruleObj["enable"]?.jsonPrimitive?.booleanOrNull
-                                if (ruleEnable != null && !ruleEnable) {
-                                    DebugLogger.d(TAG, "app[$appId].$groupName.rules[$rIndex] 已禁用，跳过")
-                                    return@forEachIndexed
-                                }
-
-                                val rule = parseRule(ruleObj, groupName, appId)
-                                if (rule != null) {
-                                    rules.add(rule)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            DebugLogger.w(TAG, "apps 字段不是数组或为空: ${appsElement?.javaClass?.simpleName}")
-        }
-
-        // 解析 globalGroups
-        val globalGroupsElement = rootObj["globalGroups"]
-        if (globalGroupsElement is JsonArray) {
-            DebugLogger.d(TAG, "globalGroups 数组元素数量: ${globalGroupsElement.size}")
-            globalGroupsElement.forEachIndexed { index, groupJson ->
-                if (groupJson !is JsonObject) {
-                    DebugLogger.w(TAG, "globalGroups[$index] 不是对象")
-                    return@forEachIndexed
-                }
-                val groupObj = groupJson
-
-                // 检查 globalGroup 级别的启用状态
-                val groupEnable = groupObj["enable"]?.jsonPrimitive?.booleanOrNull
-                if (groupEnable != null && !groupEnable) {
-                    DebugLogger.d(TAG, "globalGroups[$index] 已禁用，跳过")
-                    return@forEachIndexed
-                }
-
-                val groupName = groupObj["name"]?.jsonPrimitive?.content ?: "全局"
-
-                val rulesElement = groupObj["rules"]
-                if (rulesElement is JsonArray) {
-                    rulesElement.forEachIndexed { rIndex, ruleJson ->
-                        if (ruleJson !is JsonObject) {
-                            DebugLogger.w(TAG, "globalGroups.$groupName.rules[$rIndex] 不是对象")
-                            return@forEachIndexed
-                        }
-                        val ruleObj = ruleJson
-
-                        // 检查 rule 级别的启用状态
-                        val ruleEnable = ruleObj["enable"]?.jsonPrimitive?.booleanOrNull
-                        if (ruleEnable != null && !ruleEnable) {
-                            DebugLogger.d(TAG, "globalGroups.$groupName.rules[$rIndex] 已禁用，跳过")
-                            return@forEachIndexed
-                        }
-
-                        val rule = parseRule(ruleObj, groupName, null)
-                        if (rule != null) {
-                            rules.add(rule)
-                        }
-                    }
-                }
-            }
-        }
-
-        DebugLogger.d(TAG, "共解析到 ${rules.size} 条规则")
-        return rules
-    }
-
-    /**
-     * 解析规则
-     */
-    private fun parseRule(
-        ruleObj: JsonObject,
-        groupName: String,
-        appId: String?
-    ): ResolvedGKDRule? {
-        val ruleName = ruleObj["name"]?.jsonPrimitive?.content ?: "未命名规则"
-        val ruleKey = ruleObj["key"]?.jsonPrimitive?.int
-
-        // 解析 preKeys（可能是单个数字或数组）
-        val preKeys = when (val preKeysElement = ruleObj["preKeys"]) {
-            null -> emptyList()
-            is JsonArray -> preKeysElement.mapNotNull { it.jsonPrimitive.int }
-            else -> {
-                // 尝试作为单个数字解析
-                listOfNotNull(preKeysElement.jsonPrimitive.int)
-            }
-        }
-
-        // 解析 resetMatch
-        val resetMatch = ruleObj["resetMatch"]?.jsonPrimitive?.content
-
-        // 解析选择器
-        val matches = parseSelectors(ruleObj["matches"])
-        val anyMatches = parseSelectors(ruleObj["anyMatches"])
-        val excludeMatches = parseSelectors(ruleObj["excludeMatches"])
-        val excludeAllMatches = parseSelectors(ruleObj["excludeAllMatches"])
-
-        // 如果没有有效的选择器，跳过
-        if (matches.isEmpty() && anyMatches.isEmpty()) {
-            return null
-        }
-
-        return ResolvedGKDRule(
-            name = ruleName,
-            groupName = groupName,
-            appId = appId,
-            activityIds = parseStringArray(ruleObj["activityIds"]),
-            excludeActivityIds = parseStringArray(ruleObj["excludeActivityIds"]),
-            matches = matches,
-            anyMatches = anyMatches,
-            excludeMatches = excludeMatches,
-            excludeAllMatches = excludeAllMatches,
-            key = ruleKey,
-            preKeys = preKeys,
-            resetMatch = resetMatch,
-            actionCd = ruleObj["actionCd"]?.jsonPrimitive?.long,
-            actionDelay = ruleObj["actionDelay"]?.jsonPrimitive?.long,
-            matchDelay = ruleObj["matchDelay"]?.jsonPrimitive?.long,
-            matchTime = ruleObj["matchTime"]?.jsonPrimitive?.long,
-            matchRoot = ruleObj["matchRoot"]?.jsonPrimitive?.boolean,
-            fastQuery = ruleObj["fastQuery"]?.jsonPrimitive?.boolean,
-            actionMaximum = ruleObj["actionMaximum"]?.jsonPrimitive?.int,
-            // 新增字段
-            actionCdKey = ruleObj["actionCdKey"]?.jsonPrimitive?.int,
-            actionMaximumKey = ruleObj["actionMaximumKey"]?.jsonPrimitive?.int,
-            forcedTime = ruleObj["forcedTime"]?.jsonPrimitive?.long,
-            priorityTime = ruleObj["priorityTime"]?.jsonPrimitive?.long,
-            priorityActionMaximum = ruleObj["priorityActionMaximum"]?.jsonPrimitive?.int
-        )
-    }
-
-    /**
-     * 解析选择器列表
-     */
-    private fun parseSelectors(element: JsonElement?): List<Selector> {
-        if (element == null) return emptyList()
-        return when (element) {
-            is JsonArray -> {
-                element.mapNotNull { item ->
-                    (item as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { source ->
-                        try {
-                            Selector.parse(source)
-                        } catch (e: Exception) {
-                            DebugLogger.w(TAG, "解析选择器失败: $source")
-                            null
-                        }
-                    }
-                }
-            }
-            is kotlinx.serialization.json.JsonPrimitive -> {
-                element.content?.let { source ->
-                    try {
-                        listOf(Selector.parse(source))
-                    } catch (e: Exception) {
-                        DebugLogger.w(TAG, "解析选择器失败: $source")
-                        emptyList()
-                    }
-                } ?: emptyList()
-            }
-            else -> emptyList()
-        }
-    }
-
-    /**
-     * 解析字符串数组
-     */
-    private fun parseStringArray(element: JsonElement?): List<String>? {
-        if (element == null) return null
-        return when (element) {
-            is JsonArray -> {
-                element.mapNotNull { item -> (item as? kotlinx.serialization.json.JsonPrimitive)?.content }
-            }
-            is kotlinx.serialization.json.JsonPrimitive -> {
-                element.content?.let { listOf(it) }
-            }
-            else -> null
-        }
-    }
-
-    /**
-     * 从文件加载规则
-     */
-    private fun loadRulesFromFile(filePath: String): List<ResolvedGKDRule> {
-        val file = if (filePath.startsWith("/")) {
-            File(filePath)
-        } else {
-            File(getRulesDir(), filePath)
-        }
-
-        if (!file.exists()) {
-            DebugLogger.w(TAG, "规则文件不存在: ${file.absolutePath}")
-            return emptyList()
-        }
-
-        return try {
-            file.readText().let { content ->
-                parseSubscriptionContent(content)
-            }
-        } catch (e: Exception) {
-            DebugLogger.e(TAG, "读取规则文件失败: ${file.absolutePath}", e)
-            emptyList()
-        }
-    }
-
-    /**
-     * 获取规则目录
-     */
-    private fun getRulesDir(): File {
-        val dir = File(StorageManager.tempDir, RULES_DIR)
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
-
-    /**
      * 检查并触发匹配的工作流
      */
-    private fun checkAndTriggerWorkflows(context: Context, packageName: String, className: String) {
-        syncTriggerStates()
+    private suspend fun checkAndTriggerWorkflows(context: Context, packageName: String, className: String) {
+        val connection = ServiceStateBus.accessibilityConnection.value
+        val pendingLoad = synchronized(lifecycleLock) {
+            scheduleLoad()
+            loadJob
+        }
+        // The event can be the first match for a newly added trigger.
+        pendingLoad?.join()
+        if (connection !== ServiceStateBus.accessibilityConnection.value) return
 
         val service = ServiceStateBus.getAccessibilityService() ?: return
         val rootNode = service.rootInActiveWindow ?: return
@@ -751,7 +403,7 @@ class GKDTriggerHandler : ListeningTriggerHandler() {
         ruleState: RuleExecutionState,
         node: AccessibilityNodeInfo
     ) {
-        if (!ruleState.shouldTrigger()) {
+        if (triggerStates.none { it === state } || !ruleState.shouldTrigger()) {
             return
         }
 
