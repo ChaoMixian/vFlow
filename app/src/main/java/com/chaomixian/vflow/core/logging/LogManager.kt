@@ -10,7 +10,6 @@ import com.google.gson.reflect.TypeToken
 import kotlinx.parcelize.Parcelize
 import androidx.core.content.edit
 import java.io.File
-import java.io.RandomAccessFile
 
 // 定义日志条目的数据结构
 @Parcelize
@@ -66,8 +65,7 @@ object LogManager {
     private const val PREFS_NAME = MainActivity.LOG_PREFS_NAME
     private const val LOGS_KEY = "execution_logs"
     private const val MAX_LOGS = 50 // 最多保存50条日志
-    // 查看详情时从文件尾部最多读取的字节数，防止超大日志一次性载入内存
-    private const val MAX_READ_TAIL_BYTES = 256 * 1024
+    private const val MAX_LEGACY_TAIL_CHARS = 256 * 1024
 
     // 公开 applicationContext 供其他模块（如动态权限检查）使用
     lateinit var applicationContext: Context
@@ -140,7 +138,7 @@ object LogManager {
      */
     fun getDetailedLog(entry: LogEntry): String? {
         return readLogTail(entry.logFile).takeIf { it.isNotEmpty() }
-            ?: entry.detailedLog?.takeLast(MAX_READ_TAIL_BYTES)?.takeIf { it.isNotEmpty() }
+            ?: entry.detailedLog?.takeLast(MAX_LEGACY_TAIL_CHARS)?.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -150,19 +148,10 @@ object LogManager {
         if (reference == null) return ""
         return try {
             val file = executionLogFiles(applicationContext).resolve(reference) ?: return ""
-            readTail(file)
+            val tail = file.readLogTail()
+            if (tail.truncated) "……（内容过长，仅显示末尾部分）\n${tail.text}" else tail.text
         } catch (e: Exception) {
             ""
-        }
-    }
-
-    private fun readTail(file: File): String {
-        if (file.length() <= MAX_READ_TAIL_BYTES) return file.readText()
-        RandomAccessFile(file, "r").use { raf ->
-            raf.seek(file.length() - MAX_READ_TAIL_BYTES)
-            val bytes = ByteArray(MAX_READ_TAIL_BYTES)
-            raf.readFully(bytes)
-            return "……（内容过长，仅显示末尾部分）\n" + String(bytes, Charsets.UTF_8)
         }
     }
 

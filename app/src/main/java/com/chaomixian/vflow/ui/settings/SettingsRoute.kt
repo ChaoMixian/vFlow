@@ -27,6 +27,7 @@ import com.chaomixian.vflow.api.ApiService
 import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.core.locale.toast
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.core.logging.exportDebugLogs
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.permissions.PermissionActivity
 import com.chaomixian.vflow.permissions.PermissionManager
@@ -66,17 +67,12 @@ fun SettingsRoute(
 
     val exportLogsLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-            uri?.let { fileUri ->
-                try {
-                    context.contentResolver.openOutputStream(fileUri)?.use { outputStream ->
-                        outputStream.write(DebugLogger.getLogs().toByteArray())
+            activity.lifecycleScope.launch {
+                exportDebugLogs(uri, appContext.contentResolver::openOutputStream, DebugLogger::writeLogsTo)
+                    ?.onSuccess { context.toast(R.string.settings_toast_logs_exported) }
+                    ?.onFailure { error ->
+                        context.toast(context.getString(R.string.settings_toast_export_failed, error.message))
                     }
-                    context.toast(R.string.settings_toast_logs_exported)
-                } catch (error: Exception) {
-                    context.toast(
-                        context.getString(R.string.settings_toast_export_failed, error.message)
-                    )
-                }
             }
         }
 

@@ -58,8 +58,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import androidx.lifecycle.lifecycleScope
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.core.logging.readLogTail
 import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.services.CoreLauncher
 import com.chaomixian.vflow.services.CoreManagementService
@@ -246,21 +246,16 @@ class CoreManagementActivity : BaseActivity() {
     private suspend fun loadServerLogs(context: Context): String {
         return withContext(Dispatchers.IO) {
             try {
-                val logs = if (serverLogFile.exists()) {
-                    serverLogFile.readText()
-                } else {
-                    context.getString(R.string.text_logs_not_available)
+                if (!serverLogFile.exists()) {
+                    return@withContext context.getString(R.string.text_logs_not_available)
                 }
 
-                if (logs.isBlank()) {
-                    context.getString(R.string.text_no_logs_yet)
-                } else {
-                    // 只显示最后8000个字符，避免内存问题
-                    if (logs.length > 8000) {
-                        "...\n" + logs.takeLast(8000)
-                    } else {
-                        logs
-                    }
+                val tail = serverLogFile.readLogTail()
+                val maxChars = 8000
+                when {
+                    tail.text.isBlank() -> context.getString(R.string.text_no_logs_yet)
+                    tail.truncated || tail.text.length > maxChars -> "...\n" + tail.text.takeLast(maxChars)
+                    else -> tail.text
                 }
             } catch (e: Exception) {
                 DebugLogger.e("CoreManagementActivity", "读取日志失败", e)

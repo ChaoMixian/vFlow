@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import com.chaomixian.vflow.core.utils.StorageManager
 import java.io.File
+import java.io.Writer
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -60,29 +61,16 @@ object DebugLogger {
 
     fun isLoggingEnabled(): Boolean = isLoggingEnabled
 
-    fun getLogs(): String {
+    internal suspend fun writeLogsTo(writer: Writer) {
         val deviceInfo = "App Version: ${getAppVersion()}\n" +
                 "Android Version: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
                 "Device: ${Build.MANUFACTURER} ${Build.MODEL}\n" +
                 "------------------------------------\n"
 
         val appLogs = synchronized(logBuffer) {
-            logBuffer.joinToString("\n")
+            logBuffer.toList()
         }
-
-        // 从 StorageManager 读取 Shell 日志
-        val shellLogs = try {
-            val shellFile = File(StorageManager.logsDir, SHELL_LOG_FILENAME)
-            if (shellFile.exists()) {
-                "\n\n========== Shell Script Logs ==========\n" + shellFile.readText()
-            } else {
-                "\n\n[Shell logs not found at ${shellFile.absolutePath}]\n"
-            }
-        } catch (e: Exception) {
-            "\n[Error reading shell logs: ${e.message}]"
-        }
-
-        return deviceInfo + appLogs + shellLogs
+        writeDebugLogs(writer, deviceInfo, appLogs, File(StorageManager.logsDir, SHELL_LOG_FILENAME))
     }
 
     private fun getAppVersion(): String {
@@ -176,9 +164,7 @@ object DebugLogger {
     fun getShellLogsForCrash(maxChars: Int = 8000): String? {
         return runCatching {
             val shellFile = File(StorageManager.logsDir, SHELL_LOG_FILENAME)
-            if (!shellFile.exists()) return null
-            val contents = shellFile.readText()
-            if (contents.length <= maxChars) contents else contents.takeLast(maxChars)
+            shellFile.readLogTail().text.takeLast(maxChars)
         }.getOrNull()
     }
 
