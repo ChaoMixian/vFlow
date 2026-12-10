@@ -58,6 +58,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.logging.readLogTail
 import com.chaomixian.vflow.services.CoreLogFiles
@@ -293,6 +296,9 @@ private fun CoreManagementScreen(
     var autoStartEnabled by remember { mutableStateOf(false) }
     var mutualKeepAliveEnabled by remember { mutableStateOf(false) }
     var unixSocketEnabled by remember { mutableStateOf(false) }
+    var rootAvailable by remember { mutableStateOf(ShellManager.cachedRootAvailability() ?: false) }
+    var hasLoadedRootAvailability by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     // 处理返回键
     BackHandler(enabled = true, onBack = onBackClick)
@@ -326,6 +332,9 @@ private fun CoreManagementScreen(
 
     // 初始加载和自动启动
     LaunchedEffect(Unit) {
+        rootAvailable = ShellManager.refreshRootAvailability(force = true)
+        hasLoadedRootAvailability = true
+
         // 初始化本地化状态
         statusDetail = context.getString(R.string.status_checking)
         logs = context.getString(R.string.text_no_logs_yet)
@@ -368,6 +377,20 @@ private fun CoreManagementScreen(
                 showToast(context.getString(R.string.toast_core_start_failed))
                 context.getString(R.string.status_core_start_failed)
             }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && hasLoadedRootAvailability) {
+                coroutineScope.launch {
+                    rootAvailable = ShellManager.refreshRootAvailability(force = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -471,12 +494,12 @@ private fun CoreManagementScreen(
                 description = stringResource(R.string.desc_root_launch),
                 icon = Icons.Default.Security,
                 iconTint = MaterialTheme.colorScheme.primary,
-                isAvailable = ShellManager.isRootAvailable(),
+                isAvailable = rootAvailable,
                 isRunning = isChecking,
                 isSelected = selectedLaunchMode == ShellManager.ShellMode.ROOT,
                 onClick = {
                     if (isChecking) return@LaunchMethodCard
-                    if (!ShellManager.isRootAvailable()) {
+                    if (!rootAvailable) {
                         showToast(context.getString(R.string.toast_root_not_available))
                         return@LaunchMethodCard
                     }
@@ -639,6 +662,7 @@ private fun CoreManagementScreen(
                     statusDetail = context.getString(R.string.status_refreshing)
                     isChecking = true
                     coroutineScope.launch {
+                        rootAvailable = ShellManager.refreshRootAvailability(force = true)
                         val running = onCheckStatus()
                         isChecking = false
                         isServerRunning = running

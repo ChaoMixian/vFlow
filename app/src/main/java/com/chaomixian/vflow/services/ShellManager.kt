@@ -18,6 +18,9 @@ import kotlinx.coroutines.sync.withLock
 import rikka.shizuku.Shizuku
 import java.io.DataOutputStream
 import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -31,10 +34,14 @@ object ShellManager {
     private const val BIND_TIMEOUT_MS = 3000L
     private const val MAX_RETRY_COUNT = 3
     private const val DEPLOY_SUCCESS_MARKER = "__VFLOW_DEPLOY_OK__"
+    private const val ROOT_PROBE_TTL_MS = 60_000L
     private val rootShellCommand = supervisedShellCommand("sh").joinToString(" ") { shellQuote(it) }
     private val ROOT_SHELL_COMMANDS = arrayOf("su", "-mm", "-c", rootShellCommand)
     private val ROOT_SHELL_FALLBACK_COMMANDS = arrayOf("su", "-c", rootShellCommand)
     private val rootRunner = androidShellProcessRunner()
+    private val rootAvailabilityCache =
+        RootAvailabilityCache(TimeUnit.MILLISECONDS.toNanos(ROOT_PROBE_TTL_MS))
+    private val rootProbeLock = ReentrantLock()
 
     /**
      * Shell 执行模式
@@ -122,14 +129,55 @@ object ShellManager {
     /**
      * 检查 Root 权限是否可用。
      * 尝试执行 'su' 命令并检查退出码。
+     *
+     * 结果会缓存 [ROOT_PROBE_TTL_MS] 毫秒，短时间内重复调用不会重复启动 su。
+     * UI 等可能位于主线程的调用应改用 [refreshRootAvailability] 在 IO 线程刷新。
      */
     fun isRootAvailable(): Boolean {
-        return try {
-            val result = runRootShell("exit\n")
-            result.exitCode == 0 && result.failure == null
-        } catch (e: Exception) {
-            false
+        rootAvailabilityCache.cachedFreshValue()?.let { return it }
+        if (!rootProbeLock.tryLock()) {
+            return rootAvailabilityCache.cachedValue() ?: false
         }
+        return try {
+            rootAvailabilityCache.cachedFreshValue()?.let { return it }
+            probeRootAvailabilityNow()
+        } finally {
+            rootProbeLock.unlock()
+        }
+    }
+
+    /**
+     * 最近一次 root 探测结果，尚未探测过时返回 null。
+     */
+    fun cachedRootAvailability(): Boolean? = rootAvailabilityCache.cachedValue()
+
+    /**
+     * 在 IO 线程探测 root 可用性并更新缓存。
+     *
+     * @param force true 时忽略缓存有效期；否则优先复用仍在有效期内的结果。
+     */
+    suspend fun refreshRootAvailability(force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!force) {
+            rootAvailabilityCache.cachedFreshValue()?.let { return@withContext it }
+        }
+        rootProbeLock.withLock {
+            if (!force) {
+                rootAvailabilityCache.cachedFreshValue()?.let { return@withContext it }
+            }
+            probeRootAvailabilityNow()
+        }
+    }
+
+    private fun probeRootAvailabilityNow(): Boolean {
+        val result = try {
+            classifyRootProbeResult(runRootShell("exit\n"))
+        } catch (e: Exception) {
+            classifyRootProbeError(e)
+        }
+        if (rootAvailabilityCache.record(result)) {
+            DebugLogger.w(TAG, "Root unavailable: ${describeRootProbeFailure(result)}")
+        }
+        return result.available
     }
 
     /**
@@ -341,7 +389,7 @@ object ShellManager {
         return try {
             Runtime.getRuntime().exec(ROOT_SHELL_COMMANDS)
         } catch (e: Exception) {
-            DebugLogger.w(TAG, "Failed to start root shell with su -mm, fallback to plain su", e)
+            // su -mm 不受支持时静默回退；失败原因由探测方统一记录一次，避免刷完整异常栈。
             Runtime.getRuntime().exec(ROOT_SHELL_FALLBACK_COMMANDS)
         }
     }
