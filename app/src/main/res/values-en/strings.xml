@@ -1132,6 +1132,15 @@
     <string name="core_autostart_failed_message">The saved startup mode (%1$s) is currently unavailable. Please start vFlow Core manually.</string>
     <string name="core_autostart_title">vFlow Core Auto Start</string>
     <string name="core_autostart_no_preference_message">Please start vFlow Core manually once to record your startup preference.</string>
+    <string name="core_status_notification_channel_name">vFlow Core Status</string>
+    <string name="core_status_notification_channel_description">vFlow Core launch failure and log location notices</string>
+    <string name="core_launch_failed_title">vFlow Core Did Not Start</string>
+    <string name="core_launch_failed_storage">All-files access is missing, so vFlow Core was not deployed. Workflows can still run; grant access and retry.</string>
+    <string name="core_launch_failed_log_directory">Unable to create the vFlow Core log directory. Workflows can still run.</string>
+    <string name="core_launch_failed_detail">vFlow Core failed to start: %1$s. Workflows can still run.</string>
+    <string name="core_launch_failed_unknown">Unknown error</string>
+    <string name="core_log_fallback_title">vFlow Core Log Location Changed</string>
+    <string name="core_log_fallback_message">The shared log directory is not writable (possibly left by an older UID). Core logs now go to the app-specific directory.</string>
     <string name="title_core_logs">vFlow Core Logs</string>
     <string name="text_tap_to_expand">Tap to expand</string>
     <string name="action_reload">Reload</string>
