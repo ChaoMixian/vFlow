@@ -35,7 +35,6 @@ import com.chaomixian.vflow.services.ExecutionUIService
 import com.chaomixian.vflow.services.ServiceStateBus
 import com.chaomixian.vflow.services.WorkflowExecutionWakeLockManager
 import kotlinx.coroutines.*
-import kotlinx.coroutines.TimeoutCancellationException
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -45,18 +44,29 @@ import com.chaomixian.vflow.core.logging.DebugLogger as GlobalDebugLogger
 
 object WorkflowExecutor {
 
-    private data class ActiveExecution(
+    internal class ExecutionInstance internal constructor(
         val instanceId: String,
-        val job: Job
+        private val job: Job,
+        private val terminal: Deferred<ExecutionState>
+    ) {
+        fun cancel() = job.cancel()
+
+        suspend fun awaitTerminal(): ExecutionState = terminal.await()
+    }
+
+    private data class ExecutionResources(
+        val instanceId: String,
+        val log: ExecutionLogFiles.OpenLog?
     )
 
+    private sealed interface GraphResult {
+        data class Finished(val value: Any? = null) : GraphResult
+        data class Failed(val stepIndex: Int) : GraphResult
+        data object Stopped : GraphResult
+    }
+
     private val executorScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    // 使用 ConcurrentHashMap 来安全地跟踪正在运行的工作流及其对应的 Job
-    private val runningWorkflows = ConcurrentHashMap<String, MutableList<ActiveExecution>>()
-    // 用于标记工作流是否被 Stop 信号正常终止
-    private val stoppedWorkflows = ConcurrentHashMap<String, Boolean>()
-    // 用于标记某次执行是否已通过失败分支完成收尾，避免 finally 再次广播结束态
-    private val failedExecutions = ConcurrentHashMap<String, Boolean>()
+    private val runningWorkflows = mutableMapOf<String, MutableList<ExecutionInstance>>()
 
     // 用于存储每个正在运行的工作流的详细日志。
     // 日志行流式写入磁盘文件，堆内存占用与日志总量无关，避免长循环执行导致 OOM。
@@ -76,8 +86,8 @@ object WorkflowExecutor {
         }
     }
 
-    // 在协程间传递当前执行打开的日志，包括无法打开日志的情况。
-    private val currentExecutionLog = ThreadLocal<ExecutionLogFiles.OpenLog?>()
+    // 子工作流共用根实例的日志和通知。
+    private val currentExecution = ThreadLocal<ExecutionResources>()
 
     private val logDateFormat by lazy {
         val locale = Locale.getDefault()
@@ -116,7 +126,7 @@ object WorkflowExecutor {
         }
 
         private fun appendToLog(level: String, tag: String, message: String, throwable: Throwable?) {
-            val liveLog = currentExecutionLog.get() ?: return
+            val liveLog = currentExecution.get()?.log ?: return
 
             val time = formatLogTimestamp(System.currentTimeMillis())
             liveLog.appendLine("[$time] $level/$tag: $message")
@@ -140,11 +150,14 @@ object WorkflowExecutor {
      * 停止一个正在执行的工作流。
      * @param workflowId 要停止的工作流的ID。
      */
-    @Synchronized
     fun stopExecution(workflowId: String) {
-        runningWorkflows[workflowId]?.toList()?.forEach {
-            it.job.cancel() // 取消 Coroutine Job
-            // 这里无法直接使用本地 DebugLogger 记录到日志，因为不在协程上下文中
+        val executions = synchronized(this) { runningWorkflows[workflowId]?.toList().orEmpty() }
+        cancelExecutions(workflowId, executions)
+    }
+
+    private fun cancelExecutions(workflowId: String, executions: List<ExecutionInstance>) {
+        executions.forEach {
+            it.cancel()
             GlobalDebugLogger.d("WorkflowExecutor", "工作流 '$workflowId' 已被用户手动停止。")
         }
     }
@@ -155,55 +168,80 @@ object WorkflowExecutor {
      * @param context Android 上下文。
      * @param triggerData (可选) 触发器传入的外部数据。
      */
-    @Synchronized
     fun execute(
         workflow: Workflow,
         context: Context,
         triggerData: Parcelable? = null,
         triggerStepId: String? = null
-    ): String {
-        when (workflow.reentryBehavior) {
-            WorkflowReentryBehavior.BLOCK_NEW -> {
-                if (isRunning(workflow.id)) {
-                    GlobalDebugLogger.w("WorkflowExecutor", "工作流 '${workflow.name}' 已在运行，忽略新的执行请求。")
-                    addReentryLog(workflow, LogMessageKey.REENTRY_BLOCKED_NEW_EXECUTION)
-                    return ""
-                }
-            }
-            WorkflowReentryBehavior.STOP_CURRENT_AND_RUN_NEW -> {
-                if (isRunning(workflow.id)) {
-                    GlobalDebugLogger.i("WorkflowExecutor", "工作流 '${workflow.name}' 再次触发，停止当前执行并启动新执行。")
-                    addReentryLog(workflow, LogMessageKey.REENTRY_STOPPED_RUNNING_EXECUTION)
-                    stopExecution(workflow.id)
-                }
-            }
-            WorkflowReentryBehavior.ALLOW_PARALLEL -> {
-                if (isRunning(workflow.id)) {
-                    GlobalDebugLogger.i("WorkflowExecutor", "工作流 '${workflow.name}' 再次触发，允许并行执行。")
-                }
-            }
-        }
-        if (!isRunning(workflow.id)) {
-            stoppedWorkflows.remove(workflow.id)
-            // 上一次异常残留的实时日志没有对应的历史记录条目，关闭并删除
-            executionLogs.remove(workflow.id)?.let { leftover ->
-                runCatching { leftover.writer.close() }
-                runCatching { leftover.file.delete() }
-            }
-        }
+    ): String = executeInstance(workflow, context, triggerData, triggerStepId)?.instanceId.orEmpty()
 
-        val liveLog = getOrCreateExecutionLog(workflow.id, context.applicationContext)
-        liveLog?.let {
-            if (it.file.length() > 0L) it.appendLine("") // 并行执行时与已有内容分隔
-            it.appendLine("--- 开始执行: ${workflow.name} ---")
-            it.appendLine("ID: ${workflow.id}")
-            if (triggerData != null) it.appendLine("触发数据: $triggerData")
-        }
-
+    /** 保留实例句柄即可等待终态，即使执行已返回且全局事件已经发出。 */
+    @OptIn(DelicateCoroutinesApi::class)
+    internal fun executeInstance(
+        workflow: Workflow,
+        context: Context,
+        triggerData: Parcelable? = null,
+        triggerStepId: String? = null,
+        scope: CoroutineScope = executorScope
+    ): ExecutionInstance? {
         val executionInstanceId = "${workflow.id}_${UUID.randomUUID()}"
-        val job = executorScope.launch {
-            // 将本次执行的日志注入当前协程及其子协程的上下文
-            withContext(currentExecutionLog.asContextElement(value = liveLog)) {
+        val terminal = CompletableDeferred<ExecutionState>()
+        val job: CompletableJob
+        val instance: ExecutionInstance
+        val liveLog: ExecutionLogFiles.OpenLog?
+        val previous: List<ExecutionInstance>
+
+        synchronized(this) {
+            val running = runningWorkflows[workflow.id].orEmpty()
+            previous = if (running.isEmpty()) {
+                // 上一次异常残留的实时日志没有对应的历史记录条目，关闭并删除
+                executionLogs.remove(workflow.id)?.let { leftover ->
+                    runCatching { leftover.writer.close() }
+                    runCatching { leftover.file.delete() }
+                }
+                emptyList()
+            } else {
+                when (workflow.reentryBehavior) {
+                    WorkflowReentryBehavior.BLOCK_NEW -> {
+                        GlobalDebugLogger.w("WorkflowExecutor", "工作流 '${workflow.name}' 已在运行，忽略新的执行请求。")
+                        addReentryLog(workflow, LogMessageKey.REENTRY_BLOCKED_NEW_EXECUTION)
+                        return null
+                    }
+                    WorkflowReentryBehavior.STOP_CURRENT_AND_RUN_NEW -> {
+                        GlobalDebugLogger.i("WorkflowExecutor", "工作流 '${workflow.name}' 再次触发，停止当前执行并启动新执行。")
+                        addReentryLog(workflow, LogMessageKey.REENTRY_STOPPED_RUNNING_EXECUTION)
+                        running.toList()
+                    }
+                    WorkflowReentryBehavior.ALLOW_PARALLEL -> {
+                        GlobalDebugLogger.i("WorkflowExecutor", "工作流 '${workflow.name}' 再次触发，允许并行执行。")
+                        emptyList()
+                    }
+                }
+            }
+
+            liveLog = getOrCreateExecutionLog(workflow.id, context.applicationContext)
+            liveLog?.let {
+                if (it.file.length() > 0L) it.appendLine("") // 并行执行时与已有内容分隔
+                it.appendLine("--- 开始执行: ${workflow.name} ---")
+                it.appendLine("ID: ${workflow.id}")
+                if (triggerData != null) it.appendLine("触发数据: $triggerData")
+            }
+            job = Job(scope.coroutineContext[Job])
+            instance = ExecutionInstance(executionInstanceId, job, terminal)
+            runningWorkflows.getOrPut(workflow.id, ::mutableListOf).add(instance)
+        }
+
+        cancelExecutions(workflow.id, previous)
+        val resources = ExecutionResources(executionInstanceId, liveLog)
+        // 即使在登记后、首次派发前取消，协程仍需进入统一收尾路径。
+        scope.launch(job + currentExecution.asContextElement(resources), start = CoroutineStart.ATOMIC) {
+            val logFile = liveLog?.reference
+            var state: ExecutionState = ExecutionState.Cancelled(workflow.id, executionInstanceId, logFile)
+            var started = false
+            var createdWorkDir: File? = null
+            try {
+                ensureActive()
+                started = true
                 if (liveLog == null) {
                     GlobalDebugLogger.w(
                         "WorkflowExecutor",
@@ -227,147 +265,107 @@ object WorkflowExecutor {
                     )
                 )
                 DebugLogger.d("WorkflowExecutor", "开始执行主工作流: ${workflow.name} (ID: ${workflow.id})")
-                ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Running(0, "正在开始..."))
+                updateNotification(workflow, ExecutionNotificationState.Running(0, "正在开始..."))
                 WorkflowExecutionWakeLockManager.acquireIfEnabled(context.applicationContext, executionInstanceId)
 
                 // 创建本次执行的独立工作目录
                 val workDir = File(StorageManager.tempDir, "exec_$executionInstanceId")
-                val createdWorkDir = StorageManager.getOrCreateDirectory(workDir)
+                createdWorkDir = StorageManager.getOrCreateDirectory(workDir)
 
-                var isTimeout = false
+                val services = ExecutionServices()
+                ServiceStateBus.getAccessibilityService()?.let { services.add(it) }
+                services.add(ExecutionUIService(context.applicationContext))
+                val initialContext = ExecutionContext(
+                    applicationContext = context.applicationContext,
+                    variables = mutableMapOf<String, VObject>(),
+                    magicVariables = mutableMapOf<String, VObject>(),
+                    services = services,
+                    allSteps = workflow.steps,
+                    currentStepIndex = -1,
+                    stepOutputs = mutableMapOf(),
+                    loopStack = Stack(),
+                    triggerData = triggerData,
+                    namedVariables = ConcurrentHashMap<String, VObject>(),
+                    workflowStack = Stack<String>().apply { push(workflow.id) },
+                    workDir = workDir
+                )
 
-                try {
-                    // 创建并注册执行期间所需的服务
-                    val services = ExecutionServices()
-                    ServiceStateBus.getAccessibilityService()?.let { services.add(it) }
-                    services.add(ExecutionUIService(context.applicationContext))
-
-                    // 创建初始执行上下文（所有变量都统一为 VObject 类型）
-                    val initialContext = ExecutionContext(
-                        applicationContext = context.applicationContext,
-                        variables = mutableMapOf<String, VObject>(),
-                        magicVariables = mutableMapOf<String, VObject>(),
-                        services = services,
-                        allSteps = workflow.steps,
-                        currentStepIndex = -1, // 初始索引
-                        stepOutputs = mutableMapOf(),
-                        loopStack = Stack(),
-                        triggerData = triggerData,
-                        namedVariables = ConcurrentHashMap<String, VObject>(),
-                        workflowStack = Stack<String>().apply { push(workflow.id) },
-                        workDir = workDir
-                    )
-
-                    // 超时限制
-                    val maxExecutionTime = workflow.maxExecutionTime
-
-                    if (maxExecutionTime != null && maxExecutionTime > 0) {
-                        try {
-                            withTimeout(maxExecutionTime * 1000L) {
-                                seedTriggerOutputs(workflow, initialContext, triggerStepId)
-                                executeWorkflowInternal(workflow, initialContext, executionInstanceId)
-                            }
-                        } catch (e: TimeoutCancellationException) {
-                            DebugLogger.e("WorkflowExecutor", "工作流执行超时（最大 ${maxExecutionTime} 秒）")
-                            ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Cancelled("执行超时（${maxExecutionTime}秒）"))
-                            isTimeout = true
-
-                            // 在主线程显示 Toast 提示
-                            try {
-                                withContext(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(
-                                        initialContext.applicationContext,
-                                        "工作流执行超时（${maxExecutionTime}秒）",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            } catch (toastException: Exception) {
-                                DebugLogger.w("WorkflowExecutor", "显示超时 Toast 失败", toastException)
-                            }
+                val maxExecutionTime = workflow.maxExecutionTime
+                val result = if (maxExecutionTime != null && maxExecutionTime > 0) {
+                    try {
+                        withTimeout(maxExecutionTime * 1000L) {
+                            seedTriggerOutputs(workflow, initialContext, triggerStepId)
+                            executeWorkflowInternal(workflow, initialContext, executionInstanceId)
                         }
-                    } else {
-                        seedTriggerOutputs(workflow, initialContext, triggerStepId)
-                        executeWorkflowInternal(workflow, initialContext, executionInstanceId)
+                    } catch (e: TimeoutCancellationException) {
+                        DebugLogger.e("WorkflowExecutor", "工作流执行超时（最大 ${maxExecutionTime} 秒）")
+                        updateNotification(workflow, ExecutionNotificationState.Cancelled("执行超时（${maxExecutionTime}秒）"))
+                        try {
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    initialContext.applicationContext,
+                                    "工作流执行超时（${maxExecutionTime}秒）",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        } catch (toastException: Exception) {
+                            DebugLogger.w("WorkflowExecutor", "显示超时 Toast 失败", toastException)
+                        }
+                        null
                     }
+                } else {
+                    seedTriggerOutputs(workflow, initialContext, triggerStepId)
+                    executeWorkflowInternal(workflow, initialContext, executionInstanceId)
+                }
 
-                    if (!isTimeout) {
-                        ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Completed("执行完毕"))
+                when (result) {
+                    is GraphResult.Failed -> {
+                        state = ExecutionState.Failure(workflow.id, executionInstanceId, result.stepIndex, logFile)
                     }
-
-                } catch (e: CancellationException) {
-                    if (!isTimeout) {
-                        DebugLogger.d("WorkflowExecutor", "主工作流 '${workflow.name}' 已被取消。")
-                        ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Cancelled("已停止"))
+                    is GraphResult.Finished, GraphResult.Stopped -> {
+                        if (result is GraphResult.Finished) ensureActive()
+                        updateNotification(workflow, ExecutionNotificationState.Completed("执行完毕"))
+                        state = ExecutionState.Finished(workflow.id, executionInstanceId, logFile)
                     }
-                } catch (e: Exception) {
-                    DebugLogger.e("WorkflowExecutor", "主工作流 '${workflow.name}' 执行时发生未捕获的异常。", e)
-                    ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Cancelled("执行异常"))
-                } finally {
-                    // 捕获当前协程的取消状态，因为进入 withContext(NonCancellable) 后 isActive 将总是 true
-                    val isCoroutineCancelled = !isActive
-
-                    // 使用 NonCancellable 上下文，确保即使协程被取消（如手动停止），清理和广播逻辑也能完整执行
-                    withContext(NonCancellable) {
+                    null -> Unit // 超时已在上面处理。
+                }
+            } catch (e: CancellationException) {
+                DebugLogger.d("WorkflowExecutor", "主工作流 '${workflow.name}' 已被取消。")
+                if (started) updateNotification(workflow, ExecutionNotificationState.Cancelled("已停止"))
+            } catch (e: Exception) {
+                DebugLogger.e("WorkflowExecutor", "主工作流 '${workflow.name}' 执行时发生未捕获的异常。", e)
+                updateNotification(workflow, ExecutionNotificationState.Cancelled("执行异常"))
+            } finally {
+                job.complete()
+                withContext(NonCancellable) {
+                    try {
                         WorkflowExecutionWakeLockManager.release(executionInstanceId)
-
-                        // 执行结束后清理工作目录
-                        try {
-                            if (createdWorkDir?.deleteRecursively() == true) {
-                                DebugLogger.d("WorkflowExecutor", "已清理工作目录")
-                            }
-                        } catch (e: Exception) {
-                            DebugLogger.w("WorkflowExecutor", "清理工作目录失败: ${e.message}")
+                    } catch (e: Exception) {
+                        DebugLogger.w("WorkflowExecutor", "释放工作流唤醒锁失败", e)
+                    }
+                    try {
+                        if (createdWorkDir?.deleteRecursively() == true) {
+                            DebugLogger.d("WorkflowExecutor", "已清理工作目录")
                         }
+                    } catch (e: Exception) {
+                        DebugLogger.w("WorkflowExecutor", "清理工作目录失败: ${e.message}")
+                    }
 
-                        // 广播最终状态
-                        val wasStopped = stoppedWorkflows[executionInstanceId] == true
-                        val wasFailureHandled = failedExecutions.remove(executionInstanceId) == true
-                        // 如果协程不再活跃且不是因为“停止工作流”模块导致的，则视为手动取消
-                        val wasCancelled = isCoroutineCancelled && !wasStopped
-
-                        val logFileReference = liveLog?.reference
-                        unregisterExecution(workflow.id, executionInstanceId)
-                        stoppedWorkflows.remove(executionInstanceId)
-
-                        if (!wasFailureHandled) {
-                            if (isTimeout) {
-                                // 超时取消，广播 Cancelled 状态
-                                ExecutionStateBus.postState(
-                                    ExecutionState.Cancelled(
-                                        workflowId = workflow.id,
-                                        executionInstanceId = executionInstanceId,
-                                        logFile = logFileReference
-                                    )
-                                )
-                            } else if (wasCancelled) {
-                                ExecutionStateBus.postState(
-                                    ExecutionState.Cancelled(
-                                        workflowId = workflow.id,
-                                        executionInstanceId = executionInstanceId,
-                                        logFile = logFileReference
-                                    )
-                                )
-                            } else {
-                                // 正常结束或Stop信号都视为Finished
-                                ExecutionStateBus.postState(
-                                    ExecutionState.Finished(
-                                        workflowId = workflow.id,
-                                        executionInstanceId = executionInstanceId,
-                                        logFile = logFileReference
-                                    )
-                                )
-                            }
-                            DebugLogger.d("WorkflowExecutor", "主工作流 '${workflow.name}' 执行完毕。")
-                        }
-                        // 延迟后取消通知，给用户时间查看最终状态
+                    unregisterExecution(workflow.id, executionInstanceId)
+                    terminal.complete(state)
+                    ExecutionStateBus.postState(state)
+                    if (state !is ExecutionState.Failure && started) {
+                        DebugLogger.d("WorkflowExecutor", "主工作流 '${workflow.name}' 执行完毕。")
+                    }
+                    if (started) {
+                        // 只移除本次执行仍拥有的通知，给用户时间查看最终状态。
                         delay(3000)
-                        ExecutionNotificationManager.cancelNotification()
+                        ExecutionNotificationManager.cancelNotification(executionInstanceId)
                     }
                 }
             }
         }
-        registerExecution(workflow.id, executionInstanceId, job)
-        return executionInstanceId
+        return instance
     }
 
     /**
@@ -392,11 +390,17 @@ object WorkflowExecutor {
         seedTriggerOutputs(workflow, subWorkflowContext, workflow.manualTrigger()?.id)
 
         // 调用内部执行循环，获取返回值
-        val returnValue = executeWorkflowInternal(workflow, subWorkflowContext, workflow.id)
+        val result = executeWorkflowInternal(workflow, subWorkflowContext, workflow.id)
+        if (result is GraphResult.Failed) {
+            // 子工作流沿用原有失败事件和返回值，注册和收尾由根实例负责。
+            ExecutionStateBus.postState(
+                ExecutionState.Failure(workflow.id, workflow.id, result.stepIndex, currentExecution.get()?.log?.reference)
+            )
+        }
 
         // 返回值 + 命名变量
         return SubWorkflowResult(
-            returnValue = returnValue,
+            returnValue = (result as? GraphResult.Finished)?.value,
             namedVariables = subWorkflowContext.namedVariables.toMap()
         )
     }
@@ -450,18 +454,17 @@ object WorkflowExecutor {
      * 核心的工作流执行循环。
      * @param workflow 要执行的工作流。
      * @param initialContext 初始执行上下文。
-     * @return 子工作流的返回值，对于主工作流总是返回 null。
+     * @return 正常结束时的返回值、失败步骤或 Stop 信号。
      */
     private suspend fun executeWorkflowInternal(
         workflow: Workflow,
         initialContext: ExecutionContext,
         executionInstanceId: String
-    ): Any? {
+    ): GraphResult {
         val stepOutputs = initialContext.stepOutputs.toMutableMap()
         val namedVariables = initialContext.namedVariables
         val loopStack = initialContext.loopStack
         var pc = 0 // 程序计数器
-        var returnValue: Any? = null // 用于存储子工作流的返回值
 
         while (pc < workflow.steps.size && coroutineContext.isActive) {
             val step = workflow.steps[pc]
@@ -535,7 +538,7 @@ object WorkflowExecutor {
             // 更新进度通知
             val progress = (pc * 100) / workflow.steps.size
             val progressMessage = "步骤 ${pc + 1}/${workflow.steps.size}: ${module.metadata.name}"
-            ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Running(progress, progressMessage))
+            updateNotification(workflow, ExecutionNotificationState.Running(progress, progressMessage))
 
             // 为当前步骤创建执行上下文
             // 注意：step.parameters 是 Map<String, Any?>，需要转换为 Map<String, VObject>
@@ -600,14 +603,14 @@ object WorkflowExecutor {
                 if (attempt > 0) {
                     DebugLogger.w("WorkflowExecutor", "步骤执行失败，正在进行第 $attempt 次重试 (等待 ${retryInterval}ms)...")
                     // 在模块内部进度更新时，也刷新通知
-                    ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Running(progress, "重试 ($attempt/$retryCount): ${module.metadata.name}"))
+                    updateNotification(workflow, ExecutionNotificationState.Running(progress, "重试 ($attempt/$retryCount): ${module.metadata.name}"))
                     delay(retryInterval)
                 }
 
                 finalResult = preExecutionFailure ?: try {
                     module.execute(executionContext) { progressUpdate ->
                         DebugLogger.d("WorkflowExecutor", "[进度] ${module.metadata.name}: ${progressUpdate.message}")
-                        ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Running(progress, progressUpdate.message))
+                        updateNotification(workflow, ExecutionNotificationState.Running(progress, progressUpdate.message))
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -672,7 +675,7 @@ object WorkflowExecutor {
                         pc++ // 继续下一步
                     } else {
                         // POLICY_STOP (默认) 或 重试耗尽
-                        ExecutionNotificationManager.updateState(workflow, ExecutionNotificationState.Cancelled("失败: ${result.errorMessage}"))
+                        updateNotification(workflow, ExecutionNotificationState.Cancelled("失败: ${result.errorMessage}"))
 
                         // 尝试获取 UI 服务并显示错误弹窗
                         // 仅当应用在前台或有悬浮窗权限时，弹窗才会显示（由 ExecutionUIService 处理）
@@ -695,21 +698,7 @@ object WorkflowExecutor {
                             DebugLogger.e("WorkflowExecutor", "显示错误弹窗失败", e)
                         }
 
-                        // 获取本次执行的日志文件并广播失败状态
-                        val logFileReference = currentExecutionLog.get()?.reference
-
-                        unregisterExecution(workflow.id, executionInstanceId)
-                        failedExecutions[executionInstanceId] = true
-                        stoppedWorkflows.remove(executionInstanceId)
-                        ExecutionStateBus.postState(
-                            ExecutionState.Failure(
-                                workflowId = workflow.id,
-                                executionInstanceId = executionInstanceId,
-                                stepIndex = pc,
-                                logFile = logFileReference
-                            )
-                        )
-                        return null
+                        return GraphResult.Failed(pc)
                     }
                 }
                 is ExecutionResult.Signal -> {
@@ -768,14 +757,12 @@ object WorkflowExecutor {
                         }
                         is ExecutionSignal.Stop -> {
                             DebugLogger.d("WorkflowExecutor", "接收到Stop信号，正常终止工作流。")
-                            stoppedWorkflows[executionInstanceId] = true
-                            pc = workflow.steps.size // 设置pc越界以跳出主循环
+                            return GraphResult.Stopped
                         }
                         // 处理 Return 信号
                         is ExecutionSignal.Return -> {
                             DebugLogger.d("WorkflowExecutor", "接收到Return信号，返回值: ${signal.result}")
-                            returnValue = signal.result
-                            pc = workflow.steps.size // 立即结束当前工作流的执行
+                            return GraphResult.Finished(signal.result)
                         }
                     }
                 }
@@ -785,7 +772,7 @@ object WorkflowExecutor {
                 }
             }
         }
-        return returnValue // 返回子工作流的结果
+        return GraphResult.Finished()
     }
 
     private fun executionExceptionToFailure(error: Exception): ExecutionResult.Failure {
@@ -830,11 +817,12 @@ object WorkflowExecutor {
         return outputs
     }
 
-    private fun registerExecution(workflowId: String, instanceId: String, job: Job) {
-        runningWorkflows.compute(workflowId) { _, existing ->
-            val executions = existing ?: mutableListOf()
-            executions.add(ActiveExecution(instanceId, job))
-            executions
+    private fun updateNotification(workflow: Workflow, state: ExecutionNotificationState) {
+        val instanceId = currentExecution.get()?.instanceId
+        try {
+            ExecutionNotificationManager.updateState(workflow, state, instanceId)
+        } catch (e: Exception) {
+            DebugLogger.w("WorkflowExecutor", "更新工作流执行通知失败", e)
         }
     }
 
