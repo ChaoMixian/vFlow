@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.logging.readLogTail
-import com.chaomixian.vflow.core.utils.StorageManager
+import com.chaomixian.vflow.services.CoreLogFiles
 import com.chaomixian.vflow.services.CoreLauncher
 import com.chaomixian.vflow.services.CoreManagementService
 import com.chaomixian.vflow.services.ShellManager
@@ -78,9 +78,7 @@ import java.io.File
  */
 class CoreManagementActivity : BaseActivity() {
 
-    private val serverLogFile: File by lazy {
-        File(StorageManager.logsDir, "server_process.log")
-    }
+    private val serverLogFile: File? by lazy { CoreLogFiles.serverLogFile(this) }
 
     private var autoStartRequested = false
 
@@ -246,11 +244,12 @@ class CoreManagementActivity : BaseActivity() {
     private suspend fun loadServerLogs(context: Context): String {
         return withContext(Dispatchers.IO) {
             try {
-                if (!serverLogFile.exists()) {
+                val logFile = serverLogFile
+                if (logFile == null || !logFile.exists()) {
                     return@withContext context.getString(R.string.text_logs_not_available)
                 }
 
-                val tail = serverLogFile.readLogTail()
+                val tail = logFile.readLogTail()
                 val maxChars = 8000
                 when {
                     tail.text.isBlank() -> context.getString(R.string.text_no_logs_yet)

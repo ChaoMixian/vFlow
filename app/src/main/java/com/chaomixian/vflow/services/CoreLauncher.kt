@@ -2,12 +2,15 @@
 package com.chaomixian.vflow.services
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.permissions.PermissionManager
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * vFlow Core 启动器。
@@ -20,6 +23,15 @@ import java.io.File
 object CoreLauncher {
     private const val TAG = "CoreLauncher"
     private const val CORE_CLASS = "com.chaomixian.vflow.server.VFlowCore"
+    private const val NOTICE_INTERVAL_MS = 30_000L
+    private val lastFailureNoticeAt = AtomicLong(0L)
+    private val lastLogFallbackNoticeAt = AtomicLong(0L)
+    private val mainUiDispatcher by lazy {
+        MainThreadUiDispatcher(
+            post = { action -> Handler(Looper.getMainLooper()).post(action) },
+            onError = { DebugLogger.w(TAG, "显示 Core 状态提示失败", it) }
+        )
+    }
 
     data class ForceStopResult(
         val success: Boolean,
@@ -43,7 +55,15 @@ object CoreLauncher {
         val success: Boolean,
         val mode: LaunchMode,
         val privilegeMode: VFlowCoreBridge.PrivilegeMode = VFlowCoreBridge.PrivilegeMode.NONE,
-        val error: String? = null
+        val error: String? = null,
+        val failure: CoreLaunchFailure? = null,
+        val logFallback: Boolean = false
+    )
+
+    private data class DexDeployResult(
+        val file: File? = null,
+        val failure: CoreLaunchFailure? = null,
+        val detail: String? = null
     )
 
     /**
@@ -58,6 +78,21 @@ object CoreLauncher {
         context: Context,
         mode: LaunchMode = LaunchMode.AUTO,
         forceRestart: Boolean = false
+    ): LaunchResult {
+        val result = launchInternal(context, mode, forceRestart)
+        if (!result.success) {
+            notifyFailure(context, result)
+        }
+        if (result.logFallback) {
+            notifyLogFallback(context)
+        }
+        return result
+    }
+
+    private suspend fun launchInternal(
+        context: Context,
+        mode: LaunchMode,
+        forceRestart: Boolean
     ): LaunchResult {
         DebugLogger.i(TAG, "准备启动 vFlowCore (模式: $mode, 强制重启: $forceRestart)...")
         val finalMode = resolveLaunchMode(context, mode)
@@ -87,23 +122,31 @@ object CoreLauncher {
 
         return try {
             // 1. 部署 Dex 到公共目录
-            val dexFile = deployDex(context)
+            val deployResult = deployDex(context)
+            val dexFile = deployResult.file
             if (dexFile == null) {
-                DebugLogger.e(TAG, "部署 vFlowCore.dex 失败")
+                val detail = deployResult.detail ?: "部署 vFlowCore.dex 失败"
+                DebugLogger.e(TAG, detail)
                 return LaunchResult(
                     success = false,
-                    mode = mode,
-                    error = "部署 vFlowCore.dex 失败"
+                    mode = finalMode,
+                    error = detail,
+                    failure = deployResult.failure ?: CoreLaunchFailure.DEX_DEPLOY_FAILED
                 )
             }
 
             // 2. 准备日志文件
-            val logsDir = StorageManager.getOrCreateDirectory(StorageManager.logsDir) ?: return LaunchResult(
+            val logLocation = CoreLogFiles.resolveLocation(context) ?: return LaunchResult(
                 success = false,
                 mode = finalMode,
-                error = "无法创建 vFlowCore 日志目录"
+                error = "无法创建 vFlowCore 日志目录",
+                failure = CoreLaunchFailure.LOG_DIRECTORY_UNAVAILABLE
             )
-            val logFile = File(logsDir, "server_process.log")
+            val logFile = File(logLocation.directory, CoreLogFiles.SERVER_LOG_FILE_NAME)
+            val logFallback = logLocation.isFallback
+            if (logFallback) {
+                DebugLogger.w(TAG, "公共日志目录不可写，Core 日志已改存到应用专属目录: ${logFile.absolutePath}")
+            }
 
             // 3. 构建启动命令
             val command = buildLaunchCommand(dexFile, logFile, finalMode, context)
@@ -119,7 +162,9 @@ object CoreLauncher {
                 LaunchResult(
                     success = false,
                     mode = finalMode,
-                    error = result
+                    error = result,
+                    failure = CoreLaunchFailure.SHELL_EXECUTION_FAILED,
+                    logFallback = logFallback
                 )
             } else {
                 DebugLogger.i(TAG, "vFlowCore 启动命令已发送，正在等待响应...")
@@ -144,14 +189,17 @@ object CoreLauncher {
                     LaunchResult(
                         success = true,
                         mode = finalMode,
-                        privilegeMode = VFlowCoreBridge.privilegeMode
+                        privilegeMode = VFlowCoreBridge.privilegeMode,
+                        logFallback = logFallback
                     )
                 } else {
                     DebugLogger.w(TAG, "vFlowCore 启动后未响应 Ping (尝试10次后仍失败)，请检查日志: ${logFile.absolutePath}")
                     LaunchResult(
                         success = false,
                         mode = finalMode,
-                        error = "启动后未响应 Ping (等待5秒后超时)"
+                        error = "启动后未响应 Ping (等待5秒后超时)",
+                        failure = CoreLaunchFailure.CORE_NOT_RESPONDING,
+                        logFallback = logFallback
                     )
                 }
             }
@@ -160,7 +208,8 @@ object CoreLauncher {
             LaunchResult(
                 success = false,
                 mode = finalMode,
-                error = e.message
+                error = e.message ?: e.javaClass.simpleName,
+                failure = CoreLaunchFailure.UNEXPECTED
             )
         }
     }
@@ -272,47 +321,77 @@ object CoreLauncher {
     /**
      * 部署 vFlowCore.dex 到公共目录。
      */
-    private fun deployDex(context: Context): File? {
+    private fun deployDex(context: Context): DexDeployResult {
         // 检查存储权限
-        if (!PermissionManager.isGranted(context, PermissionManager.STORAGE)) {
-            DebugLogger.w(TAG, "存储权限未授予，无法部署 vFlowCore.dex")
-            Toast.makeText(
-                context,
-                "需要文件访问权限才能启动 vFlowCore",
-                Toast.LENGTH_LONG
-            ).show()
-            return null
+        val storageGranted = try {
+            PermissionManager.isGranted(context, PermissionManager.STORAGE)
+        } catch (_: Exception) {
+            false
+        }
+        classifyDexDeployFailure(storageGranted, null, null)?.let { failure ->
+            val detail = "存储权限未授予，无法部署 vFlowCore.dex"
+            DebugLogger.w(TAG, detail)
+            return DexDeployResult(failure = failure, detail = detail)
         }
 
         val dexFile = File(StorageManager.tempDir, "vFlowCore.dex")
 
-        try {
+        return try {
             // StorageManager.tempDir 已经会创建目录，不需要额外检查
             context.assets.open("vFlowCore.dex").use { input ->
                 dexFile.outputStream().use { output ->
                     val bytesCopied = input.copyTo(output)
                     DebugLogger.d(TAG, "Dex 已部署到公共目录: ${dexFile.absolutePath} ($bytesCopied bytes)")
-
-                    // 验证文件大小
-                    if (dexFile.length() == 0L) {
-                        DebugLogger.e(TAG, "部署的文件大小为0")
-                        return null
-                    }
                 }
+            }
+
+            // 验证文件大小
+            classifyDexDeployFailure(true, null, dexFile.length())?.let { failure ->
+                val detail = "部署的文件大小为0"
+                DebugLogger.e(TAG, detail)
+                return DexDeployResult(failure = failure, detail = detail)
             }
 
             // 设置文件可读
             dexFile.setReadable(true, false)
 
-            return dexFile
+            DexDeployResult(file = dexFile)
         } catch (e: Exception) {
             DebugLogger.e(TAG, "部署 vFlowCore.dex 失败", e)
-            Toast.makeText(
-                context,
-                "部署 vFlowCore.dex 失败: ${e.message}",
-                Toast.LENGTH_LONG
-            ).show()
-            return null
+            DexDeployResult(
+                failure = classifyDexDeployFailure(true, e, null),
+                detail = "部署 vFlowCore.dex 失败: ${e.message ?: e.javaClass.simpleName}"
+            )
+        }
+    }
+
+    private fun notifyFailure(context: Context, result: LaunchResult) {
+        val now = System.currentTimeMillis()
+        val last = lastFailureNoticeAt.get()
+        if (now - last < NOTICE_INTERVAL_MS || !lastFailureNoticeAt.compareAndSet(last, now)) {
+            return
+        }
+
+        val failure = result.failure ?: CoreLaunchFailure.UNEXPECTED
+        mainUiDispatcher.dispatch {
+            runCatching {
+                val message = CoreLaunchNotifications.failureMessage(context, failure, result.error)
+                Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
+            }.onFailure {
+                DebugLogger.w(TAG, "显示 Core 启动失败 Toast 失败", it)
+            }
+            CoreLaunchNotifications.showFailure(context, failure, result.error)
+        }
+    }
+
+    private fun notifyLogFallback(context: Context) {
+        val now = System.currentTimeMillis()
+        val last = lastLogFallbackNoticeAt.get()
+        if (now - last < NOTICE_INTERVAL_MS || !lastLogFallbackNoticeAt.compareAndSet(last, now)) {
+            return
+        }
+        mainUiDispatcher.dispatch {
+            CoreLaunchNotifications.showLogFallback(context)
         }
     }
 

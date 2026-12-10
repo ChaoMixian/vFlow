@@ -1074,6 +1074,15 @@
     <string name="core_autostart_failed_message">保存された起動方法 (%1$s) は現在使用できません。手動で起動してください vFlow Core</string>
     <string name="core_autostart_title">vFlow Core 自動的に開始します</string>
     <string name="core_autostart_no_preference_message">最初に vFlow Core を手動で起動して、起動設定を記録してください</string>
+    <string name="core_status_notification_channel_name">vFlow Core ステータス</string>
+    <string name="core_status_notification_channel_description">vFlow Core の起動失敗とログ保存先の通知</string>
+    <string name="core_launch_failed_title">vFlow Core が起動しませんでした</string>
+    <string name="core_launch_failed_storage">「すべてのファイルへのアクセス」権限がないため、vFlow Core は展開されませんでした。ワークフローは引き続き実行できます。権限を付与して再試行してください。</string>
+    <string name="core_launch_failed_log_directory">vFlow Core のログディレクトリを作成できません。ワークフローは引き続き実行できます。</string>
+    <string name="core_launch_failed_detail">vFlow Core の起動に失敗しました: %1$s。ワークフローは引き続き実行できます。</string>
+    <string name="core_launch_failed_unknown">不明なエラー</string>
+    <string name="core_log_fallback_title">vFlow Core のログ保存先を変更しました</string>
+    <string name="core_log_fallback_message">共有ログディレクトリに書き込めません（古い UID が残した可能性があります）。Core ログはアプリ専用ディレクトリに保存されます。</string>
     <string name="title_core_logs">vFlow Core ログ</string>
     <string name="text_tap_to_expand">クリックして展開して表示します</string>
     <string name="action_reload">リロード</string>
