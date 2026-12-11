@@ -1,27 +1,28 @@
 // 文件: main/java/com/chaomixian/vflow/core/utils/VirtualDisplayManager.kt
 package com.chaomixian.vflow.core.utils
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
-import android.view.Display
+import android.view.Surface
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.core.utils.VirtualDisplayManager.VirtualDisplaySession
 import com.chaomixian.vflow.services.ShellManager
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 虚拟屏幕管理器 (Headless 模式)。
  * 使用 ImageReader 作为 Surface 接收端，配合 Shizuku 创建后台虚拟屏幕。
  */
 object VirtualDisplayManager {
-    private const val TAG = "VirtualDisplayManager"
-
     data class VirtualDisplaySession(
         val displayId: Int,
         val width: Int,
@@ -29,6 +30,36 @@ object VirtualDisplayManager {
         val imageReader: ImageReader
     )
 
+    private val resources = HeadlessDisplayResources(
+        createDisplay = { surface, width, height, dpi ->
+            ShellManager.createVirtualDisplay(surface, width, height, dpi)
+        },
+        destroyDisplay = { displayId -> ShellManager.destroyVirtualDisplay(displayId) }
+    )
+
+    /** 启动无头虚拟屏幕。成功返回 displayId，失败返回 -1。 */
+    suspend fun startHeadlessSession(width: Int = 1080, height: Int = 2400, densityDpi: Int = 400): Int =
+        resources.startHeadlessSession(width, height, densityDpi)
+
+    suspend fun release() = resources.release()
+
+    fun getCurrentDisplayId(): Int = resources.getCurrentDisplayId()
+
+    fun getCurrentSessionSize(): Pair<Int, Int>? = resources.getCurrentSessionSize()
+
+    /** 直接从 ImageReader 获取最新一帧的 Bitmap。 */
+    fun captureCurrentFrame(): Bitmap? = resources.captureCurrentFrame()
+}
+
+internal class HeadlessDisplayResources(
+    private val createDisplay: suspend (Surface, Int, Int, Int) -> Int,
+    private val destroyDisplay: suspend (Int) -> Unit
+) {
+    private companion object {
+        const val TAG = "VirtualDisplayManager"
+    }
+
+    @Volatile
     private var currentSession: VirtualDisplaySession? = null
     private val mutex = Mutex()
     private var backgroundHandler: Handler? = null
@@ -38,35 +69,48 @@ object VirtualDisplayManager {
      * 启动一个无头虚拟屏幕会话。
      * @return 成功返回 displayId，失败返回 -1。
      */
-    suspend fun startHeadlessSession(width: Int = 1080, height: Int = 2400, densityDpi: Int = 400): Int {
+    suspend fun startHeadlessSession(width: Int, height: Int, densityDpi: Int): Int {
         mutex.withLock {
-            // 如果已有会话，先清理
             releaseLocked()
 
-            DebugLogger.i(TAG, "正在创建 ImageReader Surface ($width x $height)...")
+            var imageReader: ImageReader? = null
+            var started = false
+            var startFailure: Throwable? = null
+            try {
+                currentCoroutineContext().ensureActive()
+                DebugLogger.i(TAG, "正在创建 ImageReader Surface ($width x $height)...")
+                val thread = HandlerThread("VirtualDisplayReader")
+                handlerThread = thread
+                thread.start()
+                backgroundHandler = Handler(thread.looper)
 
-            // 1. 初始化后台线程 (用于 ImageReader 回调)
-            if (handlerThread == null) {
-                handlerThread = HandlerThread("VirtualDisplayReader").apply { start() }
-                backgroundHandler = Handler(handlerThread!!.looper)
-            }
+                imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+                val displayId = createDisplay(imageReader.surface, width, height, densityDpi)
+                if (displayId <= 0) {
+                    currentCoroutineContext().ensureActive()
+                    DebugLogger.e(TAG, "虚拟屏幕创建失败 (Shell 返回 $displayId)")
+                    return -1
+                }
 
-            // 2. 创建 ImageReader
-            // 使用 RGBA_8888，maxImages=2 即可
-            val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-
-            // 3. 通过 Shizuku 请求 Shell 创建 VirtualDisplay
-            val displayId = ShellManager.createVirtualDisplay(imageReader.surface, width, height, densityDpi)
-
-            if (displayId > 0) {
-                DebugLogger.i(TAG, "虚拟屏幕创建成功: ID $displayId")
                 currentSession = VirtualDisplaySession(displayId, width, height, imageReader)
+                DebugLogger.i(TAG, "虚拟屏幕创建成功: ID $displayId")
                 waitForFirstFrameLocked()
+                currentCoroutineContext().ensureActive()
+                started = true
                 return displayId
-            } else {
-                DebugLogger.e(TAG, "虚拟屏幕创建失败 (Shell返回 -1)")
-                imageReader.close()
-                return -1
+            } catch (failure: Throwable) {
+                startFailure = failure
+                throw failure
+            } finally {
+                if (!started) {
+                    try {
+                        releaseLocked(imageReader)
+                    } catch (cleanupFailure: Throwable) {
+                        if (startFailure == null) throw cleanupFailure
+                        if (startFailure !== cleanupFailure) startFailure.addSuppressed(cleanupFailure)
+                        DebugLogger.e(TAG, "清理启动失败的虚拟屏幕时出错", cleanupFailure)
+                    }
+                }
             }
         }
     }
@@ -93,24 +137,31 @@ object VirtualDisplayManager {
         }
     }
 
-    private suspend fun releaseLocked() {
-        currentSession?.let { session ->
-            DebugLogger.i(TAG, "正在销毁虚拟屏幕 ID: ${session.displayId}")
-            // 1. 通知 Shell 销毁 VirtualDisplay
-            ShellManager.destroyVirtualDisplay(session.displayId)
-            // 2. 关闭 ImageReader
-            try {
-                session.imageReader.close()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
+    private suspend fun releaseLocked(imageReader: ImageReader? = currentSession?.imageReader) {
+        val session = currentSession
+        val thread = handlerThread
         currentSession = null
-
-        // 停止后台线程
-        handlerThread?.quitSafely()
         handlerThread = null
         backgroundHandler = null
+
+        try {
+            if (session != null) {
+                DebugLogger.i(TAG, "正在销毁虚拟屏幕 ID: ${session.displayId}")
+                withContext(NonCancellable) { destroyDisplay(session.displayId) }
+            }
+        } finally {
+            try {
+                imageReader?.close()
+            } catch (e: Exception) {
+                DebugLogger.e(TAG, "关闭虚拟屏幕 ImageReader 失败", e)
+            } finally {
+                try {
+                    thread?.quitSafely()
+                } catch (e: Exception) {
+                    DebugLogger.e(TAG, "停止虚拟屏幕读取线程失败", e)
+                }
+            }
+        }
     }
 
     /**
@@ -131,37 +182,37 @@ object VirtualDisplayManager {
      */
     fun captureCurrentFrame(): Bitmap? {
         val session = currentSession ?: return null
+        var bitmapToRecycle: Bitmap? = null
 
         try {
-            // 获取最新图像
             val image = session.imageReader.acquireLatestImage() ?: return null
+            val rowPadding: Int
+            val bitmap = image.use {
+                val plane = it.planes[0]
+                val pixelStride = plane.pixelStride
+                rowPadding = plane.rowStride - pixelStride * session.width
+                val source = Bitmap.createBitmap(
+                    session.width + rowPadding / pixelStride,
+                    session.height,
+                    Bitmap.Config.ARGB_8888
+                )
+                bitmapToRecycle = source
+                source.copyPixelsFromBuffer(plane.buffer)
+                source
+            }
 
-            val planes = image.planes
-            val buffer = planes[0].buffer
-            val pixelStride = planes[0].pixelStride
-            val rowStride = planes[0].rowStride
-            val rowPadding = rowStride - pixelStride * session.width
-
-            // 创建 Bitmap
-            val bitmap = Bitmap.createBitmap(
-                session.width + rowPadding / pixelStride,
-                session.height,
-                Bitmap.Config.ARGB_8888
-            )
-            bitmap.copyPixelsFromBuffer(buffer)
-            image.close()
-
-            // 如果有 padding，裁剪一下
-            return if (rowPadding == 0) {
+            val result = if (rowPadding == 0) {
                 bitmap
             } else {
-                val cropped = Bitmap.createBitmap(bitmap, 0, 0, session.width, session.height)
-                bitmap.recycle()
-                cropped
+                Bitmap.createBitmap(bitmap, 0, 0, session.width, session.height)
             }
+            if (result === bitmap) bitmapToRecycle = null
+            return result
         } catch (e: Exception) {
             DebugLogger.e(TAG, "抓取屏幕帧失败", e)
             return null
+        } finally {
+            bitmapToRecycle?.recycle()
         }
     }
 }
