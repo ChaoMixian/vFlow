@@ -3,11 +3,17 @@ package com.chaomixian.vflow.ui.chat
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -254,6 +260,92 @@ class ChatLogPrivacyTest {
         }
     }
 
+    @Test
+    fun chatClient_cancelsDuringBodyReadAfterHeaders() = runBlocking {
+        SlowBodyHttpServer(body = "$userMessage $fakeKey $toolOutput").use { server ->
+            val client = ChatCompletionClient(
+                OkHttpClient.Builder()
+                    .readTimeout(2, TimeUnit.SECONDS)
+                    .build()
+            )
+            val request = async(Dispatchers.IO) {
+                client.generateReply(
+                    preset = ChatPresetConfig(
+                        model = "test-model",
+                        baseUrl = "${server.baseUrl}/v1",
+                    ),
+                    history = listOf(
+                        ChatMessage(
+                            role = ChatMessageRole.USER,
+                            content = userMessage,
+                            timestampMillis = 1L,
+                        )
+                    ),
+                )
+            }
+
+            assertTrue(
+                "server never flushed response headers",
+                server.headersFlushed.await(5, TimeUnit.SECONDS),
+            )
+            delay(100)
+
+            val startedNanos = System.nanoTime()
+            request.cancel()
+            val joinFailure = runCatching {
+                withTimeout(300) { request.join() }
+            }.exceptionOrNull()
+            val elapsedMillis = (System.nanoTime() - startedNanos) / 1_000_000
+
+            assertNull(
+                "cancellation was blocked by the response body read after ${elapsedMillis}ms: $joinFailure",
+                joinFailure,
+            )
+            assertTrue("cancellation took ${elapsedMillis}ms", elapsedMillis < 1_000)
+
+            val thrown = runCatching { request.await() }.exceptionOrNull()
+            assertTrue("expected CancellationException but got $thrown", thrown is CancellationException)
+
+            val logs = DebugLogger.getRecentLogsForCrash().joinToString(separator = "\n")
+            assertFalse(logs.contains(userMessage))
+            assertFalse(logs.contains(fakeKey))
+            assertFalse(logs.contains(toolOutput))
+        }
+    }
+
+    @Test
+    fun chatClient_mapsBodyReadIoExceptionToNetworkFailure() = runBlocking {
+        TruncatedBodyHttpServer().use { server ->
+            val client = ChatCompletionClient(
+                OkHttpClient.Builder()
+                    .readTimeout(500, TimeUnit.MILLISECONDS)
+                    .build()
+            )
+            val failure = runCatching {
+                client.generateReply(
+                    preset = ChatPresetConfig(
+                        model = "test-model",
+                        baseUrl = "${server.baseUrl}/v1",
+                    ),
+                    history = listOf(
+                        ChatMessage(
+                            role = ChatMessageRole.USER,
+                            content = userMessage,
+                            timestampMillis = 1L,
+                        )
+                    ),
+                )
+            }.exceptionOrNull()
+
+            assertTrue("expected ChatRequestException but got $failure", failure is ChatRequestException)
+            val message = failure?.message.orEmpty()
+            assertTrue(message.contains("无法连接模型服务"))
+            assertTrue(message.contains("requestId=req_"))
+            assertFalse(message.contains(userMessage))
+            assertFalse(message.contains(fakeKey))
+        }
+    }
+
     private suspend fun clientFailureMessage(server: FakeHttpServer): String {
         server.use {
             val client = ChatCompletionClient(OkHttpClient.Builder().build())
@@ -306,6 +398,58 @@ class ChatLogPrivacyTest {
 
         val port: Int
             get() = server.address.port
+
+        override fun close() {
+            server.stop(0)
+        }
+    }
+
+    private class SlowBodyHttpServer(
+        private val body: String,
+    ) : AutoCloseable {
+        val headersFlushed = CountDownLatch(1)
+        private val releaseBody = CountDownLatch(1)
+
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                exchange.requestBody.readBytes()
+                val responseBytes = body.toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, responseBytes.size.toLong())
+                exchange.responseBody.use { output ->
+                    output.flush()
+                    headersFlushed.countDown()
+                    releaseBody.await(5, TimeUnit.SECONDS)
+                    runCatching { output.write(responseBytes) }
+                }
+            }
+            start()
+        }
+
+        val baseUrl: String
+            get() = "http://127.0.0.1:${server.address.port}"
+
+        override fun close() {
+            releaseBody.countDown()
+            server.stop(0)
+        }
+    }
+
+    private class TruncatedBodyHttpServer : AutoCloseable {
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                exchange.requestBody.readBytes()
+                exchange.sendResponseHeaders(200, 64)
+                runCatching {
+                    exchange.responseBody.flush()
+                    exchange.responseBody.close()
+                }
+                exchange.close()
+            }
+            start()
+        }
+
+        val baseUrl: String
+            get() = "http://127.0.0.1:${server.address.port}"
 
         override fun close() {
             server.stop(0)

@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -618,11 +619,11 @@ internal class ChatCompletionClient(
             }
         }
         try {
-            executeCall(requestBuilder.build()).use { response ->
-                val rawBody = response.body?.string().orEmpty().trim()
+            executeCall(requestBuilder.build()).let { response ->
+                val rawBody = response.body.trim()
                 val parsedBody = parseJsonObject(rawBody)
                 val serverRequestId = firstHeader(
-                    response,
+                    response.headers,
                     "x-request-id",
                     "request-id",
                     "x-amzn-requestid",
@@ -692,7 +693,16 @@ internal class ChatCompletionClient(
         }
     }
 
-    private suspend fun executeCall(request: Request): Response {
+    private data class ChatHttpResponse(
+        val code: Int,
+        val headers: Headers,
+        val body: String,
+    ) {
+        val isSuccessful: Boolean
+            get() = code in 200..299
+    }
+
+    private suspend fun executeCall(request: Request): ChatHttpResponse {
         return suspendCancellableCoroutine { continuation ->
             val call = httpClient.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -704,10 +714,26 @@ internal class ChatCompletionClient(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (continuation.isActive) {
-                        continuation.resume(response)
-                    } else {
+                    if (!continuation.isActive) {
                         response.close()
+                        return
+                    }
+                    val result = try {
+                        response.use {
+                            ChatHttpResponse(
+                                code = it.code,
+                                headers = it.headers,
+                                body = it.body?.string().orEmpty(),
+                            )
+                        }
+                    } catch (throwable: Throwable) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(throwable)
+                        }
+                        return
+                    }
+                    if (continuation.isActive) {
+                        continuation.resume(result)
                     }
                 }
             })
@@ -752,11 +778,11 @@ internal class ChatCompletionClient(
     }
 
     private fun firstHeader(
-        response: okhttp3.Response,
+        headers: Headers,
         vararg names: String,
     ): String? {
         return names.firstNotNullOfOrNull { name ->
-            response.header(name)?.takeIf { it.isNotBlank() }
+            headers[name]?.takeIf { it.isNotBlank() }
         }
     }
 
