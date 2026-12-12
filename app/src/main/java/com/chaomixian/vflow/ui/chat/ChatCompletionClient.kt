@@ -1,8 +1,14 @@
 package com.chaomixian.vflow.ui.chat
 
 import com.chaomixian.vflow.core.logging.DebugLogger
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -18,10 +24,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal const val CHAT_MAX_TOOL_RESULT_INPUT_CHARS = 1_600
 
@@ -96,7 +107,12 @@ internal class ChatCompletionClient(
     ): ChatCompletionResult = withContext(Dispatchers.IO) {
         DebugLogger.i(
             LOG_TAG,
-            "Generating reply provider=${preset.providerEnum.storageValue} model=${preset.model} history=${history.size} tools=${skillSelection.availableTools.joinToString { it.name }} lastUser=${history.lastOrNull { it.role == ChatMessageRole.USER }?.content.orEmpty().compactForLog()}"
+            "Generating reply provider=${preset.providerEnum.storageValue} model=${preset.model} " +
+                "history=${history.size} tools=${skillSelection.availableTools.joinToString { it.name }} " +
+                ChatLogPrivacy.describeText(
+                    label = "lastUser",
+                    text = history.lastOrNull { it.role == ChatMessageRole.USER }?.content.orEmpty(),
+                )
         )
         val request = ChatProviderRequest(
             preset = preset,
@@ -110,12 +126,16 @@ internal class ChatCompletionClient(
             ChatProvider.OLLAMA -> OpenAICompatibleChatAdapter(httpClient, preset.providerEnum)
             ChatProvider.ANTHROPIC -> AnthropicChatAdapter(httpClient)
         }
-        adapter.complete(request).also { result ->
-            DebugLogger.i(
-                LOG_TAG,
-                "Reply ready provider=${preset.providerEnum.storageValue} model=${preset.model} tokens=${result.totalTokens ?: -1} reasoningChars=${result.reasoningContent?.length ?: 0} toolCalls=${result.toolCalls.joinToString { it.name }} content=${result.content.compactForLog()}"
-            )
-        }
+        val result = adapter.complete(request)
+        currentCoroutineContext().ensureActive()
+        DebugLogger.i(
+            LOG_TAG,
+            "Reply ready provider=${preset.providerEnum.storageValue} model=${preset.model} " +
+                "tokens=${result.totalTokens ?: -1} reasoningChars=${result.reasoningContent?.length ?: 0} " +
+                "toolCalls=${ChatLogPrivacy.describeToolCalls(result.toolCalls)} " +
+                ChatLogPrivacy.describeText(label = "content", text = result.content)
+        )
+        result
     }
 
     private companion object {
@@ -356,11 +376,30 @@ internal class ChatCompletionClient(
 
         private fun parseChatCompletion(root: JsonObject): ChatCompletionResult {
             val payload = unwrapPayload(root, expectedKey = "choices")
-            extractServiceError(payload)?.let { throw IllegalStateException(it) }
+            if (containsServiceError(payload)) {
+                throw ChatRequestException(
+                    ChatRequestFailure.providerError(
+                        status = null,
+                        body = payload.toString(),
+                        requestId = null,
+                        code = extractServiceErrorCode(payload),
+                    )
+                )
+            }
             val choice = payload["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-                ?: throw IllegalStateException("模型没有返回有效的 choices。")
+                ?: throw ChatRequestException(
+                    ChatRequestFailure(
+                        kind = ChatRequestFailureKind.INVALID_REQUEST,
+                        code = "missing_choices",
+                    )
+                )
             val message = choice["message"]?.jsonObject
-                ?: throw IllegalStateException("模型没有返回有效的 message。")
+                ?: throw ChatRequestException(
+                    ChatRequestFailure(
+                        kind = ChatRequestFailureKind.INVALID_REQUEST,
+                        code = "missing_message",
+                    )
+                )
             val normalized = normalizeAssistantReply(
                 content = extractTextContent(message["content"]),
                 reasoningContent = firstNonBlank(
@@ -379,7 +418,16 @@ internal class ChatCompletionClient(
 
         private fun parseResponsesCompletion(root: JsonObject): ChatCompletionResult {
             val payload = unwrapPayload(root, expectedKey = "output")
-            extractServiceError(payload)?.let { throw IllegalStateException(it) }
+            if (containsServiceError(payload)) {
+                throw ChatRequestException(
+                    ChatRequestFailure.providerError(
+                        status = null,
+                        body = payload.toString(),
+                        requestId = null,
+                        code = extractServiceErrorCode(payload),
+                    )
+                )
+            }
             val textChunks = mutableListOf<String>()
             val reasoningChunks = mutableListOf<String>()
             val toolCalls = mutableListOf<ChatToolCall>()
@@ -500,7 +548,16 @@ internal class ChatCompletionClient(
                     "anthropic-version" to "2023-06-01",
                 ),
             )
-            extractServiceError(root)?.let { throw IllegalStateException(it) }
+            if (containsServiceError(root)) {
+                throw ChatRequestException(
+                    ChatRequestFailure.providerError(
+                        status = null,
+                        body = root.toString(),
+                        requestId = null,
+                        code = extractServiceErrorCode(root),
+                    )
+                )
+            }
 
             val textChunks = mutableListOf<String>()
             val reasoningChunks = mutableListOf<String>()
@@ -540,14 +597,17 @@ internal class ChatCompletionClient(
         }
     }
 
-    private fun executeJsonRequest(
+    private suspend fun executeJsonRequest(
         url: String,
         payload: JsonObject,
         headers: Map<String, String>,
     ): JsonObject {
+        val requestId = "req_${UUID.randomUUID().toString().take(8)}"
+        val loggedUrl = ChatLogPrivacy.safeUrl(url)
         DebugLogger.d(
             LOG_TAG,
-            "HTTP request url=$url payloadChars=${payload.toString().length} headers=${headers.keys.joinToString()}"
+            "HTTP request url=$loggedUrl requestId=$requestId payloadChars=${payload.toString().length} " +
+                "headers=${headers.keys.joinToString()}"
         )
         val requestBuilder = Request.Builder()
             .url(url)
@@ -557,23 +617,100 @@ internal class ChatCompletionClient(
                 requestBuilder.header(name, value)
             }
         }
-        httpClient.newCall(requestBuilder.build()).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty().trim()
-            val root = parseJsonObject(rawBody)
-            val errorMessage = root?.let(::extractServiceError)
+        try {
+            executeCall(requestBuilder.build()).use { response ->
+                val rawBody = response.body?.string().orEmpty().trim()
+                val parsedBody = parseJsonObject(rawBody)
+                val serverRequestId = firstHeader(
+                    response,
+                    "x-request-id",
+                    "request-id",
+                    "x-amzn-requestid",
+                    "x-correlation-id",
+                )
+                val correlationId = ChatLogPrivacy.safeErrorCode(serverRequestId) ?: requestId
+                val errorCode = parsedBody?.let(::extractServiceErrorCode)
+                val responseDescription = "HTTP response url=$loggedUrl code=${response.code} " +
+                    "requestId=$correlationId bodyChars=${rawBody.length} " +
+                    "bodyLines=${if (rawBody.isEmpty()) 0 else rawBody.lines().size} code=${errorCode ?: "none"}"
+                if (!response.isSuccessful) {
+                    val failure = ChatRequestFailure.fromHttp(
+                        status = response.code,
+                        body = rawBody,
+                        requestId = correlationId,
+                        code = errorCode,
+                    )
+                    DebugLogger.d(
+                        LOG_TAG,
+                        "$responseDescription category=${failure.kind.name.lowercase()}"
+                    )
+                    throw ChatRequestException(failure)
+                }
+                DebugLogger.d(
+                    LOG_TAG,
+                    "$responseDescription category=http_success"
+                )
+                if (rawBody.isBlank()) {
+                    throw ChatRequestException(
+                        ChatRequestFailure.emptyResponse(
+                            status = response.code,
+                            requestId = correlationId,
+                        )
+                    )
+                }
+                val root = parsedBody ?: throw ChatRequestException(
+                    ChatRequestFailure.invalidJson(
+                        status = response.code,
+                        body = rawBody,
+                        requestId = correlationId,
+                    )
+                )
+                if (containsServiceError(root)) {
+                    throw ChatRequestException(
+                        ChatRequestFailure.providerError(
+                            status = response.code,
+                            body = rawBody,
+                            requestId = correlationId,
+                            code = extractServiceErrorCode(root),
+                        )
+                    )
+                }
+                return root
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: ChatRequestException) {
+            throw exception
+        } catch (exception: IOException) {
+            currentCoroutineContext().ensureActive()
             DebugLogger.d(
                 LOG_TAG,
-                "HTTP response url=$url code=${response.code} bodyChars=${rawBody.length} error=${errorMessage ?: "none"}"
+                "HTTP request failed url=$loggedUrl requestId=$requestId category=network " +
+                    "exception=${exception.javaClass.simpleName}"
             )
-            if (!response.isSuccessful) {
-                val detail = errorMessage ?: rawBody.ifBlank { "HTTP ${response.code}" }
-                throw IllegalStateException("Status code: ${response.code}\nError body:\n$detail")
-            }
-            if (root == null) {
-                throw IllegalStateException("服务返回了无法解析的 JSON 响应。")
-            }
-            errorMessage?.let { throw IllegalStateException(it) }
-            return root
+            throw ChatRequestException(ChatRequestFailure.network(requestId))
+        }
+    }
+
+    private suspend fun executeCall(request: Request): Response {
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (continuation.isActive) {
+                        continuation.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            })
         }
     }
 
@@ -592,36 +729,34 @@ internal class ChatCompletionClient(
         return root
     }
 
-    private fun extractServiceError(root: JsonObject): String? {
+    private fun containsServiceError(root: JsonObject): Boolean {
         val error = root["error"]
-        if (error != null && error !is JsonNull) {
-            return when (error) {
-                is JsonObject -> {
-                    val message = error["message"]?.jsonPrimitive?.contentOrNull
-                        ?: error["msg"]?.jsonPrimitive?.contentOrNull
-                        ?: error["detail"]?.jsonPrimitive?.contentOrNull
-                    val type = error["type"]?.jsonPrimitive?.contentOrNull
-                    if (message.isNullOrBlank()) {
-                        type
-                    } else if (type.isNullOrBlank()) {
-                        message
-                    } else {
-                        "$message [$type]"
-                    }
-                }
+        if (error != null && error !is JsonNull) return true
+        return root["type"]?.jsonPrimitive?.contentOrNull.equals("error", ignoreCase = true)
+    }
 
-                is JsonPrimitive -> error.contentOrNull
-                else -> null
+    private fun extractServiceErrorCode(root: JsonObject): String? {
+        val error = root["error"]
+        val nestedCode = when (error) {
+            is JsonObject -> listOf("code", "type", "status").firstNotNullOfOrNull { key ->
+                ChatLogPrivacy.safeErrorCode(error[key]?.jsonPrimitive?.contentOrNull)
             }
+            is JsonPrimitive -> ChatLogPrivacy.safeErrorCode(error.contentOrNull)
+            else -> null
         }
-        val type = root["type"]?.jsonPrimitive?.contentOrNull
-        val topLevelMessage = root["message"]?.jsonPrimitive?.contentOrNull
-            ?: root["msg"]?.jsonPrimitive?.contentOrNull
-            ?: root["detail"]?.jsonPrimitive?.contentOrNull
-        return if (type == "error" && !topLevelMessage.isNullOrBlank()) {
-            topLevelMessage
-        } else {
-            topLevelMessage
+        if (nestedCode != null) return nestedCode
+        return listOf("code", "error_code").firstNotNullOfOrNull { key ->
+            ChatLogPrivacy.safeErrorCode(root[key]?.jsonPrimitive?.contentOrNull)
+        } ?: ChatLogPrivacy.safeErrorCode(root["type"]?.jsonPrimitive?.contentOrNull)
+            ?.takeUnless { it == "error" }
+    }
+
+    private fun firstHeader(
+        response: okhttp3.Response,
+        vararg names: String,
+    ): String? {
+        return names.firstNotNullOfOrNull { name ->
+            response.header(name)?.takeIf { it.isNotBlank() }
         }
     }
 
@@ -877,8 +1012,4 @@ internal class ChatCompletionClient(
         )
     }
 
-    private fun String.compactForLog(maxLength: Int = 180): String {
-        val compact = replace(Regex("""\s+"""), " ").trim()
-        return if (compact.length > maxLength) compact.take(maxLength) + "…" else compact
-    }
 }
