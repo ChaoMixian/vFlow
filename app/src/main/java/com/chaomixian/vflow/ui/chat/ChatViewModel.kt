@@ -80,7 +80,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         private const val LOG_TAG = "ChatAgentFlow"
-        private const val MAX_LOG_SNIPPET = 180
     }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -239,7 +238,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 throw cancellation
             } catch (throwable: Throwable) {
                 _events.tryEmit(
-                    throwable.message?.trim().orEmpty().ifBlank { "Benchmark 执行失败。" }
+                    ChatLogPrivacy.userFacingFailure(throwable)
                 )
                 _uiState.update { current ->
                     current.copy(
@@ -259,7 +258,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ChatBenchmarkExportManager.buildShareIntent(getApplication(), run)
         }.getOrElse { throwable ->
             _events.tryEmit(
-                throwable.message?.trim().orEmpty().ifBlank { "Benchmark 日志导出失败。" }
+                "Benchmark 日志导出失败：${throwable.javaClass.simpleName}"
             )
             null
         }
@@ -391,7 +390,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         DebugLogger.i(
             LOG_TAG,
-            "User message received conversation=${conversation.id} preset=${preset.name.ifBlank { preset.model }} text=${content.compactForLog()}"
+            "User message received conversation=${conversation.id} " +
+                "preset=${preset.name.ifBlank { preset.model }} " +
+                ChatLogPrivacy.describeText(label = "text", text = content)
         )
         val now = System.currentTimeMillis()
         val userMessage = ChatMessage(
@@ -466,7 +467,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
         DebugLogger.i(
             LOG_TAG,
-            "Queued user message conversation=$conversationId queued=${queuedUserPrompts.size} text=${content.compactForLog()}"
+            "Queued user message conversation=$conversationId queued=${queuedUserPrompts.size} " +
+                ChatLogPrivacy.describeText(label = "text", text = content)
         )
         _uiState.update { state ->
             state.copy(queuedPromptCount = queuedUserPrompts.size)
@@ -536,7 +538,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val batch = toolExecutor.prepareBatch(message.toolCalls, artifactStore)
         DebugLogger.i(
             LOG_TAG,
-            "Approving tool batch conversation=${conversation.id} message=${message.id} risk=${batch.riskLevel} tools=${message.toolCalls.summarizeToolCalls()} missingPermissions=${batch.missingPermissions.joinToString { it.id }}"
+            "Approving tool batch conversation=${conversation.id} message=${message.id} " +
+                "risk=${batch.riskLevel} tools=${ChatLogPrivacy.describeToolCalls(message.toolCalls)} " +
+                "missingPermissions=${batch.missingPermissions.joinToString { it.id }}"
         )
         pendingToolExecution = PendingToolExecution(
             conversationId = conversation.id,
@@ -667,7 +671,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 throw cancellation
             } catch (throwable: Throwable) {
                 _events.tryEmit(
-                    throwable.message?.trim().orEmpty().ifBlank { "工具执行失败。" }
+                    ChatLogPrivacy.userFacingFailure(throwable)
                 )
                 updateUiStateAndPersist { currentState ->
                     currentState.copy(
@@ -754,7 +758,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val pending = pendingToolExecution
                 pendingToolExecution = null
                 _events.tryEmit(
-                    throwable.message?.trim().orEmpty().ifBlank { "工具执行失败。" }
+                    ChatLogPrivacy.userFacingFailure(throwable)
                 )
                 updateUiStateAndPersist { state ->
                     state.copy(
@@ -863,7 +867,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 DebugLogger.i(
                     LOG_TAG,
-                    "Model reply conversation=${updatedConversation.id} tokens=${result.totalTokens ?: -1} reasoningChars=${result.reasoningContent?.length ?: 0} toolCalls=${result.toolCalls.summarizeToolCalls()} content=${result.content.compactForLog()}"
+                    "Model reply conversation=${updatedConversation.id} tokens=${result.totalTokens ?: -1} " +
+                        "reasoningChars=${result.reasoningContent?.length ?: 0} " +
+                        "toolCalls=${ChatLogPrivacy.describeToolCalls(result.toolCalls)} " +
+                        ChatLogPrivacy.describeText(label = "content", text = result.content)
                 )
                 val timestamp = System.currentTimeMillis()
                 var shouldAutoApproveMessageId: String? = null
@@ -915,8 +922,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } catch (throwable: Throwable) {
                 DebugLogger.e(
                     LOG_TAG,
-                    "Assistant request failed conversation=${updatedConversation.id}: ${throwable.message}",
-                    throwable
+                    "Assistant request failed conversation=${updatedConversation.id} " +
+                        "category=${ChatLogPrivacy.failureKind(throwable)} " +
+                        "exception=${throwable.javaClass.simpleName}"
                 )
                 pendingToolExecution = null
                 replacePendingMessage(
@@ -924,7 +932,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     pendingMessageId = pendingMessage.id,
                     replacement = ChatMessage(
                         role = ChatMessageRole.ERROR,
-                        content = throwable.message?.trim().orEmpty().ifBlank { "请求失败，请检查当前模型配置。" },
+                        content = ChatLogPrivacy.userFacingFailure(throwable),
                         timestampMillis = System.currentTimeMillis(),
                     )
                 )
@@ -971,7 +979,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _events.tryEmit(
             result.fold(
                 onSuccess = { "工作流「${workflow.name}」已保存。" },
-                onFailure = { "保存失败：${it.message?.ifBlank { null } ?: "未知错误"}" },
+                onFailure = { "保存失败：${ChatLogPrivacy.toolFailureReason(it)}" },
             )
         )
     }
@@ -1198,22 +1206,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun String.compactForLog(maxLength: Int = MAX_LOG_SNIPPET): String {
-        val compact = replace(Regex("""\s+"""), " ").trim()
-        return if (compact.length > maxLength) compact.take(maxLength) + "…" else compact
-    }
-
     private fun List<ChatToolCall>.summarizeToolCalls(): String {
-        if (isEmpty()) return "none"
-        return joinToString(separator = "; ") { toolCall ->
-            "${toolCall.name} args=${toolCall.argumentsJson.compactForLog(120)}"
-        }
+        return ChatLogPrivacy.describeToolCalls(this)
     }
 
     private fun List<ChatToolResult>.summarizeToolResults(): String {
-        if (isEmpty()) return "none"
-        return joinToString(separator = "; ") { result ->
-            "${result.name}:${result.status} summary=${result.summary.compactForLog(80)} output=${result.outputText.compactForLog(120)}"
-        }
+        return ChatLogPrivacy.describeToolResults(this)
     }
 }

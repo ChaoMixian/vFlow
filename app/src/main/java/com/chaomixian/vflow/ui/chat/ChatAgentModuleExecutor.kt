@@ -215,7 +215,8 @@ internal class ChatAgentModuleExecutor(
             }.also { result ->
                 DebugLogger.i(
                     LOG_TAG,
-                    "Tool end ${item.describeForLog()} status=${result.status} output=${result.outputText.compactForLog()}"
+                    "Tool end ${item.describeForLog()} status=${result.status} " +
+                        ChatLogPrivacy.describeText(label = "output", text = result.outputText)
                 )
             }
         }
@@ -435,6 +436,7 @@ internal class ChatAgentModuleExecutor(
                 )
             }
         } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
             ChatPreparedToolItem.ImmediateResult(
                 toolCall = toolCall,
                 result = ChatToolResult(
@@ -442,8 +444,8 @@ internal class ChatAgentModuleExecutor(
                     name = toolCall.name,
                     status = ChatToolResultStatus.ERROR,
                     summary = definition.title,
-                    outputText = throwable.message?.ifBlank { null }
-                        ?: "Failed to parse arguments for `${definition.title}`.",
+                    outputText = "Failed to parse arguments for `${definition.title}`: " +
+                        ChatLogPrivacy.toolFailureReason(throwable),
                 )
             )
         }
@@ -552,6 +554,7 @@ internal class ChatAgentModuleExecutor(
                 riskLevel = ChatAgentToolRiskLevel.maxOf(readySteps.map { it.definition.riskLevel }),
             )
         } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
             ChatPreparedToolItem.ImmediateResult(
                 toolCall = toolCall,
                 result = ChatToolResult(
@@ -559,8 +562,8 @@ internal class ChatAgentModuleExecutor(
                     name = toolCall.name,
                     status = ChatToolResultStatus.ERROR,
                     summary = definition.title,
-                    outputText = throwable.message?.ifBlank { null }
-                        ?: "Failed to parse the temporary workflow.",
+                    outputText = "Failed to parse the temporary workflow: " +
+                        ChatLogPrivacy.toolFailureReason(throwable),
                 )
             )
         }
@@ -640,6 +643,7 @@ internal class ChatAgentModuleExecutor(
                 riskLevel = riskLevelForSavedWorkflow(workflow),
             )
         } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
             ChatPreparedToolItem.ImmediateResult(
                 toolCall = toolCall,
                 result = ChatToolResult(
@@ -647,8 +651,8 @@ internal class ChatAgentModuleExecutor(
                     name = toolCall.name,
                     status = ChatToolResultStatus.ERROR,
                     summary = definition.title,
-                    outputText = throwable.message?.ifBlank { null }
-                        ?: "Failed to parse the saved workflow.",
+                    outputText = "Failed to parse the saved workflow: " +
+                        ChatLogPrivacy.toolFailureReason(throwable),
                 )
             )
         }
@@ -720,11 +724,12 @@ internal class ChatAgentModuleExecutor(
                     sourceLabel = sourceLabel,
                 )
             } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
                 validationErrors += buildSaveWorkflowValidationError(
                     toolCall = toolCall,
                     summary = definition.title,
                     outputText = "Saved workflow $sourceLabel could not parse `${stepSpec.moduleId}` parameters: ${
-                        throwable.message?.ifBlank { null } ?: "Invalid arguments."
+                        ChatLogPrivacy.toolFailureReason(throwable)
                     }",
                 )
                 null
@@ -1004,6 +1009,7 @@ internal class ChatAgentModuleExecutor(
                 outputText = buildSavedWorkflowResultText(workflow),
             )
         } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
             ChatToolResult(
                 callId = workflow.toolCall.id,
                 name = workflow.toolCall.name,
@@ -1011,10 +1017,8 @@ internal class ChatAgentModuleExecutor(
                 summary = workflow.definition.title,
                 outputText = buildString {
                     append("Saved workflow `${workflow.workflow.name}` failed to save.")
-                    throwable.message?.takeIf { it.isNotBlank() }?.let {
-                        append("\n")
-                        append(it)
-                    }
+                    append("\n")
+                    append(ChatLogPrivacy.toolFailureReason(throwable))
                 }.trim(),
             )
         }
@@ -1214,10 +1218,8 @@ internal class ChatAgentModuleExecutor(
                 summary = ready.definition.title,
                 outputText = buildString {
                     append("Tool `${ready.definition.title}` failed with an exception.")
-                    throwable.message?.takeIf { it.isNotBlank() }?.let {
-                        append("\n")
-                        append(it)
-                    }
+                    append("\n")
+                    append(ChatLogPrivacy.toolFailureReason(throwable))
                     if (progressMessages.isNotEmpty()) {
                         append("\n\nRecent progress:\n")
                         progressMessages.takeLast(6).forEach { line ->
@@ -1250,18 +1252,18 @@ internal class ChatAgentModuleExecutor(
     }
 
     private fun ChatPreparedToolItem.describeForLog(): String {
+        val id = toolCall.id ?: "none"
         return when (this) {
-            is ChatPreparedToolItem.ImmediateResult -> "immediate name=${toolCall.name}"
-            is ChatPreparedToolItem.NativeReady -> "native name=${toolCall.name} helper=${definition.nativeHelperId}"
-            is ChatPreparedToolItem.Ready -> "module name=${toolCall.name} module=${module.id}"
-            is ChatPreparedToolItem.SaveWorkflow -> "save_workflow name=${toolCall.name} workflow=${workflow.name}"
-            is ChatPreparedToolItem.TemporaryWorkflow -> "temporary_workflow name=${toolCall.name} workflow=${workflow.name}"
+            is ChatPreparedToolItem.ImmediateResult -> "immediate name=${toolCall.name} id=$id"
+            is ChatPreparedToolItem.NativeReady ->
+                "native name=${toolCall.name} id=$id helper=${definition.nativeHelperId}"
+            is ChatPreparedToolItem.Ready ->
+                "module name=${toolCall.name} id=$id module=${module.id}"
+            is ChatPreparedToolItem.SaveWorkflow ->
+                "save_workflow name=${toolCall.name} id=$id workflowNameChars=${workflow.name.length}"
+            is ChatPreparedToolItem.TemporaryWorkflow ->
+                "temporary_workflow name=${toolCall.name} id=$id workflowNameChars=${workflow.name.length}"
         }
-    }
-
-    private fun String.compactForLog(maxLength: Int = 160): String {
-        val compact = replace(Regex("""\s+"""), " ").trim()
-        return if (compact.length > maxLength) compact.take(maxLength) + "…" else compact
     }
 
     private fun parseArguments(rawArgumentsJson: String): Map<String, Any?> {

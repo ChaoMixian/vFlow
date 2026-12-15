@@ -20,6 +20,7 @@ import java.io.File
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.Stack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -304,6 +305,7 @@ internal class ChatAgentNativeToolExecutor(
                     .filterNot { PermissionManager.isGranted(appContext, it) },
             )
         } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
             ChatPreparedToolItem.ImmediateResult(
                 toolCall = toolCall,
                 result = ChatToolResult(
@@ -312,8 +314,8 @@ internal class ChatAgentNativeToolExecutor(
                     status = ChatToolResultStatus.ERROR,
                     summary = definition.title,
                     outputText = chatAgentAppendNextStep(
-                        baseMessage = throwable.message?.ifBlank { null }
-                            ?: "Failed to parse arguments for `${definition.title}`.",
+                        baseMessage = "Failed to parse arguments for `${definition.title}`: " +
+                            ChatLogPrivacy.toolFailureReason(throwable),
                         nextStep = chatAgentNativeRecoveryHint(helperId),
                     ),
                 )
