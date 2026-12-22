@@ -10,8 +10,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -198,6 +200,65 @@ class ExecutionManagerTest {
         assertEquals(ExecutionStatus.COMPLETED, detail.status)
         assertEquals(handle.instanceId, detail.executionId)
         assertNotNull(detail.completedAt)
+    }
+
+    @Test
+    fun `close cancels an owned scope and stops projecting events`() = runTest {
+        val handle = FakeHandle("workflow-194_close_owned")
+        val stateFlow = MutableSharedFlow<ExecutionState>(extraBufferCapacity = 16)
+        val managerScope = CoroutineScope(
+            SupervisorJob() + UnconfinedTestDispatcher(testScheduler)
+        )
+        val manager = ExecutionManager(
+            workflowManager = workflows,
+            launcher = ExecutionLauncher { handle },
+            stateFlow = stateFlow,
+            scope = managerScope,
+            ownsScope = true,
+            stopTimeoutMillis = 50
+        )
+        manager.executeWorkflow(workflow.id)
+
+        manager.close()
+        manager.close()
+        assertFalse(managerScope.isActive)
+
+        stateFlow.emit(
+            ExecutionState.Running(workflow.id, handle.instanceId, stepIndex = 1)
+        )
+        advanceUntilIdle()
+
+        assertEquals(-1, manager.getExecutionDetail(handle.instanceId)?.currentStepIndex)
+    }
+
+    @Test
+    fun `close is idempotent and leaves an injected scope to its caller`() = runTest {
+        val handle = FakeHandle("workflow-194_close_injected")
+        val stateFlow = MutableSharedFlow<ExecutionState>(extraBufferCapacity = 16)
+        val managerScope = CoroutineScope(
+            SupervisorJob() + UnconfinedTestDispatcher(testScheduler)
+        )
+        val manager = ExecutionManager(
+            workflowManager = workflows,
+            launcher = ExecutionLauncher { handle },
+            stateFlow = stateFlow,
+            scope = managerScope,
+            ownsScope = false,
+            stopTimeoutMillis = 50
+        )
+        manager.executeWorkflow(workflow.id)
+
+        manager.close()
+        manager.close()
+        assertTrue(managerScope.isActive)
+
+        stateFlow.emit(
+            ExecutionState.Running(workflow.id, handle.instanceId, stepIndex = 1)
+        )
+        advanceUntilIdle()
+
+        assertEquals(-1, manager.getExecutionDetail(handle.instanceId)?.currentStepIndex)
+        managerScope.cancel()
     }
 
     private fun manager(

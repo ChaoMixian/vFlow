@@ -91,9 +91,12 @@ class ApiService private constructor(
             return true
         }
 
+        closeExecutionManager()
+
         try {
             // 创建ExecutionManager和FolderManager
-            executionManager = ExecutionManager(workflowManager)
+            val manager = ExecutionManager(workflowManager)
+            executionManager = manager
             val folderManager = FolderManager(context)
 
             // 创建依赖项
@@ -101,7 +104,7 @@ class ApiService private constructor(
                 context = context,
                 workflowManager = workflowManager,
                 moduleRegistry = moduleRegistry,
-                executionManager = executionManager!!,
+                executionManager = manager,
                 folderManager = folderManager
             )
 
@@ -120,16 +123,21 @@ class ApiService private constructor(
 
                 // 启动清理任务
                 startCleanupTasks()
+            } else {
+                apiServer = null
+                closeExecutionManager()
             }
 
             return started
 
         } catch (e: IOException) {
             e.printStackTrace()
+            closeExecutionManager()
             _serverState.value = ServerState.ERROR
             return false
         } catch (e: Exception) {
             e.printStackTrace()
+            closeExecutionManager()
             _serverState.value = ServerState.ERROR
             return false
         }
@@ -141,8 +149,13 @@ class ApiService private constructor(
     fun stopServer() {
         apiServer?.stopServer()
         apiServer = null
-        executionManager = null
+        closeExecutionManager()
         _serverState.value = ServerState.STOPPED
+    }
+
+    private fun closeExecutionManager() {
+        executionManager?.close()
+        executionManager = null
     }
 
     /**

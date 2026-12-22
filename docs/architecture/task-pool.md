@@ -21,7 +21,7 @@
 
 | 候选 | 已完成部分 | 目标（未完成） | 删除项 | 前置决策 |
 |------|------------|----------------|--------|----------|
-| ExecutionSession | 阶段 A 已完成：`ExecutionManager` 通过可注入 launcher 投影 `ExecutionInstance` 与 `ExecutionStateBus`，`stop` 等待真实终态（[#194](https://github.com/Chaomixian/vFlow/issues/194) / 本 PR）；阶段 B/C 待实施 | 阶段 B：实例日志与 `ExecutionDetail` 投影；阶段 C：废弃 `async` 并清理兼容垫片 | 删除 `ExecutionManager` 影子记录或改为只读投影 | 已决策（2026-12-22）：异步 job handle，旧响应字段保留（[ADR-0002](ADR-0002-execution-session.md)）；ExecutionManager API 补齐或删除仍待定 |
+| ExecutionSession | 阶段 A 已完成：`ExecutionManager` 通过可注入 launcher 投影 `ExecutionInstance` 与 `ExecutionStateBus`，`stop` 等待真实终态，`close` 按 scope 所有权释放且 `ApiService` 重启/停止时关闭旧实例（[#194](https://github.com/Chaomixian/vFlow/issues/194) / 本 PR）；阶段 B/C 待实施 | 阶段 B：实例日志与 `ExecutionDetail` 投影；阶段 C：废弃 `async` 并清理兼容垫片 | 删除 `ExecutionManager` 影子记录或改为只读投影 | 已决策（2026-12-22）：异步 job handle，旧响应字段保留（[ADR-0002](ADR-0002-execution-session.md)）；ExecutionManager API 补齐或删除仍待定 |
 | ModuleCatalog + Trigger manifest | 4a：`ModuleIds` 常量化、内建重复注册 fail-fast、源码门禁（[#177](https://github.com/Chaomixian/vFlow/issues/177) / [#178](https://github.com/Chaomixian/vFlow/pull/178)） | 单一模块/触发器注册表；剩余模块 ID 全量常量化；外部模块冲突策略 | 删除双份手写注册清单和静默覆盖 | 已决策（2026-12-22）：外部模块 ID 重复即拒绝（[ADR-0004](ADR-0004-external-module-id-conflicts.md)）；ActionModule 拆分仍待定 |
 | CoreManager 生命周期收敛 | 无 | `CoreManager` 成为唯一生命周期权威；统一启动、停止、健康检查和重启 | 删除多入口启动、重复健康监控和双向保活分支 | 双向保活仍待决策；Core TCP/Unix 绑定已决策（[ADR-0003](ADR-0003-core-transport.md)，2026-12-22） |
 | App-Core Protocol | 无 | 统一端点、请求/响应 schema、错误模型和认证边界 | 删除分散的 target/method 字面量和重复解析 | Core 绑定已决策（[ADR-0003](ADR-0003-core-transport.md)）；Execution API 已决策（[ADR-0002](ADR-0002-execution-session.md)）；日志隐私仍待决策 |

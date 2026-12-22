@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -69,18 +70,34 @@ class ExecutionManager(
     private val workflowManager: WorkflowManager,
     private val launcher: ExecutionLauncher = WorkflowExecutorExecutionLauncher(workflowManager.context),
     stateFlow: SharedFlow<ExecutionState> = ExecutionStateBus.stateFlow,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    scope: CoroutineScope? = null,
+    private val ownsScope: Boolean = scope == null,
     private val stopTimeoutMillis: Long = 5_000L
 ) {
 
+    private val executionScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val executions = ConcurrentHashMap<String, ExecutionProjection>()
     private val mutex = Mutex()
+    @Volatile
+    private var closed = false
 
     init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        executionScope.launch(start = CoroutineStart.UNDISPATCHED) {
             stateFlow.collect { state ->
                 applyState(state.executionInstanceId, state)
             }
+        }
+    }
+
+    /**
+     * 关闭管理器。只取消自身创建的 scope；注入 scope 的生命周期由调用方负责。
+     * 幂等，重复调用不会报错。
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        if (ownsScope) {
+            executionScope.cancel()
         }
     }
 
@@ -123,7 +140,7 @@ class ExecutionManager(
         )
         executions[handle.instanceId] = projection
 
-        scope.launch {
+        executionScope.launch {
             val terminal = try {
                 handle.awaitTerminal()
             } catch (e: CancellationException) {
@@ -290,6 +307,7 @@ class ExecutionManager(
     }
 
     private fun applyState(executionId: String, state: ExecutionState) {
+        if (closed) return
         if (state.executionInstanceId != executionId) return
 
         executions.computeIfPresent(executionId) { _, current ->

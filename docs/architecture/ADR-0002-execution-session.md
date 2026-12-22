@@ -147,7 +147,8 @@ HTTP 路由已经覆盖本 ADR 涉及的全部端点：
 - `stopExecution` 调用真实 `cancel()`，并通过 `withTimeoutOrNull(5s)` 等待终态；进入 `Cancelled` 或执行先完成返回 `true`，超时返回 `false` 且记录保持 `running`。
 - 删除 `handleExecutionError`、启动后无条件写 `COMPLETED`、`exec-<uuid>` 生成与合成日志写入。阶段 A 的 `/logs` 未接入实例日志来源，返回空列表与 `total=0`，留待阶段 B。
 - `async=false` 在兼容窗口内等待真实终态；默认 `async=true` 立即返回 `running`。该字段标记为待废弃，阶段 C 将使其与缺省值等价。
-- 验证：`:app:testDebugUnitTest` 786 项、0 失败；新增 `ExecutionManagerTest` 7 项；`:app:assembleDebug` 通过；模拟器验证 `running→completed`、`stop` 后 `cancelled` 与执行日志 `EXECUTION_CANCELLED`，crash buffer 为空。
+- `ExecutionManager.close()` 幂等：仅取消自身创建的 scope，注入 scope 由调用方负责；`ApiService` 在创建新实例前及停止路径关闭旧实例，避免 `ExecutionStateBus` 收集协程累积。
+- 验证：`:app:testDebugUnitTest` 788 项、0 失败；新增 `ExecutionManagerTest` 9 项；`:app:assembleDebug` 通过；模拟器验证 `running→completed`、`stop` 后 `cancelled` 与执行日志 `EXECUTION_CANCELLED`，crash buffer 为空。
 - 遗留：阶段 B 接入实例日志与 `ExecutionDetail.error/outputs/variables`；阶段 C 删除 `async=false` 等待语义、残留影子字段与兼容垫片，并增加静态门禁。
 
 ## References
