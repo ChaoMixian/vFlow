@@ -23,6 +23,7 @@ import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.module.ActionModule
 import com.chaomixian.vflow.core.module.BaseModule
 import com.chaomixian.vflow.core.module.ModuleCategories
+import com.chaomixian.vflow.core.module.ModuleIds
 import com.chaomixian.vflow.core.module.ModuleRegistry
 import com.chaomixian.vflow.core.module.RecentModulesManager
 import com.chaomixian.vflow.extension.ExternalModuleManager
@@ -40,7 +41,7 @@ class ActionPickerSheet : BottomSheetDialogFragment() {
         private val FEATURED_MODULE_IDS = listOf(
             "vflow.data.quick_view",
             "vflow.interaction.screen_operation",
-            "vflow.variable.create",
+            ModuleIds.CREATE_VARIABLE,
             "vflow.device.delay",
             "vflow.logic.if.start",
             "vflow.logic.do_while.start",

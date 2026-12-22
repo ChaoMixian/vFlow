@@ -4,6 +4,7 @@
 // 就不考虑在内。
 package com.chaomixian.vflow.core.workflow.module.triggers.handlers
 
+import com.chaomixian.vflow.core.module.duplicateIds
 import com.chaomixian.vflow.core.workflow.module.triggers.*
 
 /**
@@ -16,6 +17,7 @@ object TriggerHandlerRegistry {
     // 存储从“触发器模块ID”到“创建对应Handler实例的函数”的映射。
     // 使用函数（工厂模式）而不是实例，是为了支持懒加载等高级场景。
     private val handlerFactories = mutableMapOf<String, () -> ITriggerHandler>()
+    private var isInitializing = false
 
     /**
      * 初始化注册表，注册所有已知的触发器处理器。
@@ -23,7 +25,16 @@ object TriggerHandlerRegistry {
      */
     fun initialize() {
         handlerFactories.clear()
+        isInitializing = true
 
+        try {
+            registerBuiltIns()
+        } finally {
+            isInitializing = false
+        }
+    }
+
+    private fun registerBuiltIns() {
         // 在这里注册所有可用的触发器处理器
         register(KeyEventTriggerModule().id) { KeyEventTriggerHandler() }
         register(BackTapTriggerModule().id) { BackTapTriggerHandler() }
@@ -45,7 +56,6 @@ object TriggerHandlerRegistry {
         register(GKDTriggerModule().id) { GKDTriggerHandler() }
         register(LocationTriggerModule().id) { LocationTriggerHandler() }
         register(PoseTriggerModule().id) { PoseTriggerHandler() }
-
     }
 
     /**
@@ -54,12 +64,19 @@ object TriggerHandlerRegistry {
      * @param factory 一个无参函数，调用时会返回一个新的处理器实例。
      */
     private fun register(triggerModuleId: String, factory: () -> ITriggerHandler) {
-        if (handlerFactories.containsKey(triggerModuleId)) {
+        if (isDuplicate(triggerModuleId)) {
+            if (isInitializing) {
+                throw IllegalStateException("Duplicate built-in trigger handler ID: $triggerModuleId")
+            }
+            // 外部模块冲突策略待 #171 决策
             // 在开发阶段打印警告，以防重复注册
             println("警告: 模块ID为 '$triggerModuleId' 的触发器处理器被重复注册。")
         }
         handlerFactories[triggerModuleId] = factory
     }
+
+    private fun isDuplicate(id: String): Boolean =
+        duplicateIds(handlerFactories.keys.toList() + id).isNotEmpty()
 
     /**
      * 获取用于创建指定处理器实例的工厂函数。

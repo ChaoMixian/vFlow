@@ -11,6 +11,7 @@ import android.widget.RadioGroup
 import android.widget.TextView
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.module.CustomEditorViewHolder
+import com.chaomixian.vflow.core.module.ModuleIds
 import com.chaomixian.vflow.core.module.ModuleUIProvider
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.model.ActionStep
@@ -124,7 +125,7 @@ class LoadVariablesModuleUIProvider : ModuleUIProvider {
     private fun getNamedVariableNames(workflow: Workflow?): List<String> {
         if (workflow == null) return emptyList()
         return workflow.steps
-            .filter { it.moduleId == "vflow.variable.create" }
+            .filter { it.moduleId == ModuleIds.CREATE_VARIABLE }
             .mapNotNull { step ->
                 step.parameters["variableName"] as? String
             }

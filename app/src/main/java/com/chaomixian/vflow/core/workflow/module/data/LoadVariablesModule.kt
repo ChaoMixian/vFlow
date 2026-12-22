@@ -114,7 +114,7 @@ class LoadVariablesModule : BaseModule() {
      */
     private fun getVariableInitialValue(workflow: Workflow, varName: String, context: ExecutionContext): VObject? {
         val createVarStep = workflow.steps.find { step ->
-            step.moduleId == "vflow.variable.create" &&
+            step.moduleId == ModuleIds.CREATE_VARIABLE &&
             (step.parameters["variableName"] as? String) == varName
         } ?: return null
 
