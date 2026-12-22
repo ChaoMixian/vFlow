@@ -12,9 +12,13 @@ import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.module.ActionModule
 import com.chaomixian.vflow.core.module.ModuleRegistry
 import com.chaomixian.vflow.core.module.ModuleRegistry.RegistrationOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -47,8 +51,12 @@ object ExternalModuleManager {
             rejectedModules = emptyList()
             val appContext = context.applicationContext
             val providers = discoverProviders(appContext)
-            val discovered = providers.flatMap { component ->
-                loadProvider(appContext, component)
+            val discovered = coroutineScope {
+                providers.map { component ->
+                    async(Dispatchers.IO) {
+                        loadProviderSafely(appContext, component)
+                    }
+                }.awaitAll().flatten()
             }
             val plan = planExternalRegistrations(discovered) { moduleId ->
                 ModuleRegistry.getModule(moduleId)?.let { module ->
@@ -111,6 +119,18 @@ object ExternalModuleManager {
             rejectedModules = rejected.toList()
             hasLoaded = true
         }
+    }
+
+    private suspend fun loadProviderSafely(
+        context: Context,
+        component: ComponentName
+    ): List<DiscoveredExternalModule> = try {
+        loadProvider(context, component)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DebugLogger.e(TAG, "Failed to discover provider $component", e)
+        emptyList()
     }
 
     fun loadModulesAsync(context: Context, force: Boolean = false) {
@@ -176,6 +196,8 @@ object ExternalModuleManager {
                     spec = spec
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             DebugLogger.e(TAG, "Failed to load provider $component", e)
             return emptyList()
