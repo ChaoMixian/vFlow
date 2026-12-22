@@ -24,7 +24,7 @@ object Config {
     // 端口配置
     // ============================================
 
-    // Master 监听端口 (对外)
+    // Master 监听端口 (仅本地回环)
     const val PORT_MASTER = 19999
 
     // Worker 监听端口 (对内 - Loopback)
@@ -41,7 +41,7 @@ object Config {
 
     // 监听地址配置
     const val LOCALHOST = "127.0.0.1"  // 本地回环
-    const val BIND_ADDRESS = "0.0.0.0"  // 绑定所有网卡，允许远程连接
+    const val BIND_ADDRESS = LOCALHOST  // Master 仅绑定本地回环
     private const val UNIX_SOCKET_PREFIX = "vflow"
 
     // ============================================

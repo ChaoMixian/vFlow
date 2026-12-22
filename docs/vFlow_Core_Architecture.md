@@ -10,7 +10,7 @@ vFlow Core 采用 **Master-Worker** 多进程架构，实现权限分离和服�
 graph TB
     Client["📱 App Client<br/>(Python/Java 调试工具)"]
 
-    Master["🔧 VFlowCore<br/>(Master 进程)<br/>端口: 19999<br/>绑定: 0.0.0.0"]
+    Master["🔧 VFlowCore<br/>(Master 进程)<br/>端口: 19999<br/>绑定: 127.0.0.1"]
 
     ShellWorker["⚙️ ShellWorker<br/>端口: 20001<br/>Shell 权限<br/>(uid 2000)"]
     RootWorker["🔧 RootWorker<br/>端口: 20002<br/>Root 权限<br/>(uid 0)"]
@@ -329,7 +329,7 @@ python3 vflowcore_debugger.py
 ```
 
 功能：
-- 📡 连接到 VFlowCore（支持远程连接）
+- 📡 通过 adb 端口转发连接 VFlowCore（仅 loopback TCP）
 - 🎯 手动测试各个接口
 - 🧪 自动测试所有接口
 - 📊 生成测试报告
@@ -372,13 +372,13 @@ adb logcat | grep "IBluetoothManagerWrapper"
 ```kotlin
 object Config {
     // 端口配置
-    const val PORT_MASTER = 19999        // Master 监听端口（对外）
+    const val PORT_MASTER = 19999        // Master 监听端口（仅本地回环）
     const val PORT_WORKER_SHELL = 20001  // Shell Worker 端口
     const val PORT_WORKER_ROOT = 20002   // Root Worker 端口
 
     // 地址配置
     const val LOCALHOST = "127.0.0.1"    // 本地回环
-    const val BIND_ADDRESS = "0.0.0.0"    // 绑定所有网卡（支持远程连接）
+    const val BIND_ADDRESS = LOCALHOST   // Master 仅绑定本地回环
 
     // 路由表
     val ROUTING_TABLE = mapOf(
@@ -440,7 +440,7 @@ Wrappers 自动处理不同参数类型：
 - ✅ 动态参数适配（支持不同 Android 版本）
 - ✅ GUI 调试工具（vflowcore_debugger.py）
 - ✅ 自动测试功能（13 个测试用例）
-- ✅ 远程连接支持（绑定 0.0.0.0）
+- ✅ TCP Master 仅绑定 loopback（127.0.0.1），不支持远程 LAN 连接
 - ✅ Shell 权限支持大部分操作（包括 forceStopPackage）
 
 ---
