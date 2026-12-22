@@ -87,7 +87,8 @@ class TriggerService : Service() {
         TriggerHandlerRegistry.initialize() // 确保服务独立运行时也能初始化注册表
         ExecutionNotificationManager.initialize(this)
         LogManager.initialize(applicationContext)
-        ExecutionLogger.initialize(this, serviceScope) // 使用服务的协程作用域和当前语言上下文
+        // ExecutionLogger 是进程级单例，不随本服务销毁；不要在 onDestroy 中调用 stop()。
+        ExecutionLogger.initialize(applicationContext)
 
         // 在服务创建时就注册并启动所有处理器
         registerAndStartHandlers()
