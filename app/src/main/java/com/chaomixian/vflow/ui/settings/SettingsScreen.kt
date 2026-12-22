@@ -108,6 +108,7 @@ data class SettingsScreenActions(
     val onSetDefaultShellMode: (String) -> Unit,
     val onOpenPermissionManager: () -> Unit,
     val onOpenPermissionGuardian: () -> Unit,
+    val onOpenOemSurvivalGuide: () -> Unit,
     val onSetLoggingEnabled: (Boolean) -> Unit,
     val onSetTelemetryEnabled: (Boolean) -> Unit,
     val onOpenCrashReports: () -> Unit,
@@ -241,6 +242,8 @@ fun SettingsScreen(
     val permissionManagerSubtitle = stringResource(R.string.settings_section_permissions_desc)
     val permissionGuardianTitle = stringResource(R.string.settings_permission_guardian)
     val permissionGuardianSubtitle = stringResource(R.string.settings_permission_guardian_desc)
+    val oemSurvivalTitle = stringResource(R.string.settings_oem_survival_title)
+    val oemSurvivalSubtitle = stringResource(R.string.settings_oem_survival_desc)
 
     val loggingTitle = stringResource(R.string.settings_switch_enable_logging)
     val loggingSubtitle = stringResource(R.string.settings_switch_enable_logging_summary)
@@ -304,7 +307,8 @@ fun SettingsScreen(
         permissionsSectionTitle,
         shellPreferenceTitle, shellPreferenceSubtitle, shellShizukuLabel, shellRootLabel,
         permissionManagerTitle, permissionManagerSubtitle,
-        permissionGuardianTitle, permissionGuardianSubtitle
+        permissionGuardianTitle, permissionGuardianSubtitle,
+        oemSurvivalTitle, oemSurvivalSubtitle
     ).any { matchesSearch(normalizedQuery, it) }
     val showDebuggingSection = listOf(
         debuggingSectionTitle,
@@ -617,8 +621,16 @@ fun SettingsScreen(
                     subtitle = permissionGuardianSubtitle,
                     icon = Icons.Default.Lock,
                     tone = warningTone(),
-                    position = SettingsGroupPosition.Bottom,
+                    position = SettingsGroupPosition.Middle,
                     onClick = actions.onOpenPermissionGuardian
+                )
+                NativeEntryRow(
+                    title = oemSurvivalTitle,
+                    subtitle = oemSurvivalSubtitle,
+                    icon = Icons.Default.Security,
+                    tone = warningTone(),
+                    position = SettingsGroupPosition.Bottom,
+                    onClick = actions.onOpenOemSurvivalGuide
                 )
             }
         }

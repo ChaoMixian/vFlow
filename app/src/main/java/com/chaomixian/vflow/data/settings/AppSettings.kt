@@ -94,6 +94,19 @@ class AppSettings(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_FORCE_KEEP_ALIVE_ENABLED, enabled).apply()
     }
 
+    fun isOemSurvivalItemGuided(family: OemFamily, item: OemSurvivalItemType): Boolean =
+        prefs.getBoolean(KEY_OEM_SURVIVAL_GUIDED_PREFIX + family.name + "_" + item.name, false)
+
+    fun setOemSurvivalItemGuided(
+        family: OemFamily,
+        item: OemSurvivalItemType,
+        guided: Boolean
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_OEM_SURVIVAL_GUIDED_PREFIX + family.name + "_" + item.name, guided)
+            .apply()
+    }
+
     companion object {
         const val PREFS_NAME = "vFlowPrefs"
 
@@ -105,6 +118,7 @@ class AppSettings(private val prefs: SharedPreferences) {
         internal const val KEY_AUTO_ENABLE_ACCESSIBILITY = "autoEnableAccessibility"
         internal const val KEY_CORE_AUTO_START_ENABLED = "core_auto_start_enabled"
         internal const val KEY_FORCE_KEEP_ALIVE_ENABLED = "forceKeepAliveEnabled"
+        internal const val KEY_OEM_SURVIVAL_GUIDED_PREFIX = "oem_survival_guided_"
 
         fun from(context: Context): AppSettings =
             AppSettings(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))

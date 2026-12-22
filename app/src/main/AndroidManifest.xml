@@ -424,6 +424,12 @@
             android:theme="@style/Theme.vFlow" />
 
         <activity
+            android:name=".ui.settings.OemSurvivalGuideActivity"
+            android:exported="false"
+            android:label="@string/oem_survival_title"
+            android:theme="@style/Theme.vFlow" />
+
+        <activity
             android:name=".ui.changelog.ChangelogActivity"
             android:exported="false"
             android:label="版本历史"
