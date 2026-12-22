@@ -344,7 +344,7 @@ class MainActivity : BaseActivity() {
      * 检查并自动启动权限守护服务
      */
     private fun checkPermissionGuardianAutoStart() {
-        val guardianEnabled = AppSettings.from(this).accessibilityGuardEnabled()
+        val guardianEnabled = AppSettings.from(this).permissionGuardianEnabled()
 
         DebugLogger.d("MainActivity", "checkPermissionGuardianAutoStart: guardianEnabled=$guardianEnabled")
 

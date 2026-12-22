@@ -1243,7 +1243,10 @@
     <string name="permission_guardian_description">权限守护功能会定期检查关键权限的状态，如果发现权限被系统撤销，会自动尝试重新授权。需要 Root 或 Shizuku 权限才能使用。</string>
     <string name="permission_guardian_accessibility_title">无障碍服务</string>
     <string name="permission_guardian_accessibility_desc">自动化点击、查找等核心功能所必需的权限</string>
-    <string name="permission_guardian_enable_guard">启用守护</string>
+    <string name="permission_guardian_guardian_switch">权限守护</string>
+    <string name="permission_guardian_guardian_switch_desc">自动补齐权限，常驻前台服务</string>
+    <string name="permission_guardian_overlay_switch">无障碍保活</string>
+    <string name="permission_guardian_overlay_switch_desc">1×1 悬浮层，降低被系统回收概率</string>
     <string name="permission_guardian_open_settings">打开系统设置</string>
     <string name="permission_guardian_status_granted">已授权</string>
     <string name="permission_guardian_status_denied">未授权</string>

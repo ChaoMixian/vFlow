@@ -94,7 +94,8 @@ class AppSettingsTest {
         val settings = settings()
 
         assertFalse(settings.accessibilityDisguiseEnabled())
-        assertFalse(settings.accessibilityGuardEnabled())
+        assertFalse(settings.permissionGuardianEnabled())
+        assertFalse(settings.accessibilityOverlayKeepAliveEnabled())
         assertFalse(settings.autoEnableAccessibility())
         assertFalse(settings.coreAutoStartEnabled())
         assertFalse(settings.forceKeepAliveEnabled())
@@ -104,7 +105,8 @@ class AppSettingsTest {
     fun `boolean settings round trip through fresh instances`() {
         settings().apply {
             setAccessibilityDisguiseEnabled(true)
-            setAccessibilityGuardEnabled(true)
+            setPermissionGuardianEnabled(true)
+            setAccessibilityOverlayKeepAliveEnabled(true)
             setAutoEnableAccessibility(true)
             setCoreAutoStartEnabled(true)
             setForceKeepAliveEnabled(true)
@@ -112,14 +114,16 @@ class AppSettingsTest {
 
         val reloaded = settings()
         assertTrue(reloaded.accessibilityDisguiseEnabled())
-        assertTrue(reloaded.accessibilityGuardEnabled())
+        assertTrue(reloaded.permissionGuardianEnabled())
+        assertTrue(reloaded.accessibilityOverlayKeepAliveEnabled())
         assertTrue(reloaded.autoEnableAccessibility())
         assertTrue(reloaded.coreAutoStartEnabled())
         assertTrue(reloaded.forceKeepAliveEnabled())
 
         reloaded.apply {
             setAccessibilityDisguiseEnabled(false)
-            setAccessibilityGuardEnabled(false)
+            setPermissionGuardianEnabled(false)
+            setAccessibilityOverlayKeepAliveEnabled(false)
             setAutoEnableAccessibility(false)
             setCoreAutoStartEnabled(false)
             setForceKeepAliveEnabled(false)
@@ -127,27 +131,98 @@ class AppSettingsTest {
 
         val cleared = settings()
         assertFalse(cleared.accessibilityDisguiseEnabled())
-        assertFalse(cleared.accessibilityGuardEnabled())
+        assertFalse(cleared.permissionGuardianEnabled())
+        assertFalse(cleared.accessibilityOverlayKeepAliveEnabled())
         assertFalse(cleared.autoEnableAccessibility())
         assertFalse(cleared.coreAutoStartEnabled())
         assertFalse(cleared.forceKeepAliveEnabled())
     }
 
     @Test
-    fun `boolean settings keep legacy preference keys`() {
+    fun `split guard switches write only the new preference keys`() {
         settings().apply {
             setAccessibilityDisguiseEnabled(true)
-            setAccessibilityGuardEnabled(true)
+            setPermissionGuardianEnabled(true)
+            setAccessibilityOverlayKeepAliveEnabled(true)
             setAutoEnableAccessibility(true)
             setCoreAutoStartEnabled(true)
             setForceKeepAliveEnabled(true)
         }
 
         assertEquals(true, preferences.raw("accessibilityDisguiseEnabled"))
-        assertEquals(true, preferences.raw("accessibilityGuardEnabled"))
+        assertEquals(true, preferences.raw("permission_guardian_enabled"))
+        assertEquals(true, preferences.raw("accessibility_overlay_keep_alive_enabled"))
+        assertNull(preferences.raw("accessibilityGuardEnabled"))
         assertEquals(true, preferences.raw("autoEnableAccessibility"))
         assertEquals(true, preferences.raw("core_auto_start_enabled"))
         assertEquals(true, preferences.raw("forceKeepAliveEnabled"))
+    }
+
+    @Test
+    fun `migration matrix legacy only writes both new keys`() {
+        listOf(true, false).forEach { legacyValue ->
+            val legacyPreferences = TestPreferences().apply {
+                putRaw("accessibilityGuardEnabled", legacyValue)
+            }
+            val settings = AppSettings(legacyPreferences.asSharedPreferences())
+
+            assertEquals(legacyValue, settings.permissionGuardianEnabled())
+            assertEquals(legacyValue, legacyPreferences.raw("permission_guardian_enabled"))
+            assertEquals(
+                legacyValue,
+                legacyPreferences.raw("accessibility_overlay_keep_alive_enabled")
+            )
+            assertEquals(legacyValue, settings.accessibilityOverlayKeepAliveEnabled())
+        }
+    }
+
+    @Test
+    fun `migration matrix new keys only reads them as-is`() {
+        preferences.putRaw("permission_guardian_enabled", true)
+        preferences.putRaw("accessibility_overlay_keep_alive_enabled", false)
+
+        val settings = settings()
+
+        assertTrue(settings.permissionGuardianEnabled())
+        assertFalse(settings.accessibilityOverlayKeepAliveEnabled())
+        assertNull(preferences.raw("accessibilityGuardEnabled"))
+    }
+
+    @Test
+    fun `migration matrix neither key defaults to false without writing`() {
+        val settings = settings()
+
+        assertFalse(settings.permissionGuardianEnabled())
+        assertFalse(settings.accessibilityOverlayKeepAliveEnabled())
+        assertNull(preferences.raw("permission_guardian_enabled"))
+        assertNull(preferences.raw("accessibility_overlay_keep_alive_enabled"))
+        assertNull(preferences.raw("accessibilityGuardEnabled"))
+    }
+
+    @Test
+    fun `new keys take priority over legacy value`() {
+        preferences.putRaw("accessibilityGuardEnabled", true)
+        preferences.putRaw("permission_guardian_enabled", false)
+        preferences.putRaw("accessibility_overlay_keep_alive_enabled", true)
+
+        val settings = settings()
+
+        assertFalse(settings.permissionGuardianEnabled())
+        assertTrue(settings.accessibilityOverlayKeepAliveEnabled())
+        assertEquals(true, preferences.raw("accessibilityGuardEnabled"))
+        assertEquals(false, preferences.raw("permission_guardian_enabled"))
+    }
+
+    @Test
+    fun `partial new keys fall back to legacy without migrating`() {
+        preferences.putRaw("accessibilityGuardEnabled", true)
+        preferences.putRaw("permission_guardian_enabled", false)
+
+        val settings = settings()
+
+        assertFalse(settings.permissionGuardianEnabled())
+        assertTrue(settings.accessibilityOverlayKeepAliveEnabled())
+        assertNull(preferences.raw("accessibility_overlay_keep_alive_enabled"))
     }
 
     @Test
@@ -202,6 +277,9 @@ class AppSettingsTest {
                     }
                     "getBoolean" -> synchronized(guard) {
                         values[args[0] as String] as? Boolean ?: args[1]
+                    }
+                    "contains" -> synchronized(guard) {
+                        values.containsKey(args[0] as String)
                     }
                     "edit" -> newEditor()
                     else -> error("Unexpected SharedPreferences method: ${method.name}")

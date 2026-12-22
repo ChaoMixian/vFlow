@@ -11,7 +11,7 @@ class BootStartupPlanTest {
         booleanCombinations().forEach { (guardian, core) ->
             val actions = bootActions(
                 BootStartupSettings(
-                    accessibilityGuardEnabled = guardian,
+                    permissionGuardianEnabled = guardian,
                     coreAutoStartEnabled = core,
                 )
             )
@@ -20,9 +20,9 @@ class BootStartupPlanTest {
     }
 
     @Test
-    fun `permission guardian follows accessibility guard switch`() {
-        assertFalse(guardianStarted(accessibilityGuardEnabled = false))
-        assertTrue(guardianStarted(accessibilityGuardEnabled = true))
+    fun `permission guardian follows permission guardian switch`() {
+        assertFalse(guardianStarted(permissionGuardianEnabled = false))
+        assertTrue(guardianStarted(permissionGuardianEnabled = true))
     }
 
     @Test
@@ -35,7 +35,7 @@ class BootStartupPlanTest {
     fun `disabled switches start only the trigger service`() {
         val actions = bootActions(
             BootStartupSettings(
-                accessibilityGuardEnabled = false,
+                permissionGuardianEnabled = false,
                 coreAutoStartEnabled = false,
             )
         )
@@ -49,7 +49,7 @@ class BootStartupPlanTest {
     fun `enabled switches start all components`() {
         val actions = bootActions(
             BootStartupSettings(
-                accessibilityGuardEnabled = true,
+                permissionGuardianEnabled = true,
                 coreAutoStartEnabled = true,
             )
         )
@@ -59,10 +59,10 @@ class BootStartupPlanTest {
         assertTrue(actions.startCore)
     }
 
-    private fun guardianStarted(accessibilityGuardEnabled: Boolean): Boolean =
+    private fun guardianStarted(permissionGuardianEnabled: Boolean): Boolean =
         bootActions(
             BootStartupSettings(
-                accessibilityGuardEnabled = accessibilityGuardEnabled,
+                permissionGuardianEnabled = permissionGuardianEnabled,
                 coreAutoStartEnabled = false,
             )
         ).startPermissionGuardian
@@ -70,7 +70,7 @@ class BootStartupPlanTest {
     private fun coreStarted(coreAutoStartEnabled: Boolean): Boolean =
         bootActions(
             BootStartupSettings(
-                accessibilityGuardEnabled = false,
+                permissionGuardianEnabled = false,
                 coreAutoStartEnabled = coreAutoStartEnabled,
             )
         ).startCore

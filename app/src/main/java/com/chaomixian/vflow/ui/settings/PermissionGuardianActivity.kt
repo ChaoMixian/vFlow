@@ -94,6 +94,7 @@ fun GuardianScreen(
     val context = LocalContext.current
 
     val guardianEnabled by viewModel.guardianEnabled
+    val overlayKeepAliveEnabled by viewModel.overlayKeepAliveEnabled
     val accessibilityGranted by viewModel.accessibilityGranted
     val canUseShell by viewModel.canUseShell
 
@@ -123,10 +124,14 @@ fun GuardianScreen(
             // 无障碍权限守护卡片
             AccessibilityGuardCard(
                 granted = accessibilityGranted,
-                guardEnabled = guardianEnabled,
+                guardianEnabled = guardianEnabled,
+                overlayKeepAliveEnabled = overlayKeepAliveEnabled,
                 canUseShell = canUseShell,
-                onToggleGuard = { enabled ->
+                onToggleGuardian = { enabled ->
                     viewModel.setGuardianEnabled(context, enabled)
+                },
+                onToggleOverlayKeepAlive = { enabled ->
+                    viewModel.setOverlayKeepAliveEnabled(context, enabled)
                 },
                 onOpenSettings = {
                     val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -181,9 +186,11 @@ fun DescriptionCard() {
 @Composable
 fun AccessibilityGuardCard(
     granted: Boolean,
-    guardEnabled: Boolean,
+    guardianEnabled: Boolean,
+    overlayKeepAliveEnabled: Boolean,
     canUseShell: Boolean,
-    onToggleGuard: (Boolean) -> Unit,
+    onToggleGuardian: (Boolean) -> Unit,
+    onToggleOverlayKeepAlive: (Boolean) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Card(
@@ -230,23 +237,32 @@ fun AccessibilityGuardCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 守护开关
+            // 权限守护开关
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = stringResource(R.string.permission_guardian_enable_guard),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.permission_guardian_guardian_switch),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(R.string.permission_guardian_guardian_switch_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
                 Switch(
-                    checked = guardEnabled,
+                    checked = guardianEnabled,
                     onCheckedChange = {
                         if (!canUseShell) {
                             // cannot enable
                         } else {
-                            onToggleGuard(it)
+                            onToggleGuardian(it)
                         }
                     },
                     enabled = canUseShell
@@ -259,6 +275,33 @@ fun AccessibilityGuardCard(
                     text = stringResource(R.string.permission_guardian_shell_required_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 无障碍保活开关
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.permission_guardian_overlay_switch),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(R.string.permission_guardian_overlay_switch_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = overlayKeepAliveEnabled,
+                    onCheckedChange = onToggleOverlayKeepAlive
                 )
             }
 
@@ -310,6 +353,9 @@ class GuardianViewModel : androidx.lifecycle.ViewModel() {
     private val _guardianEnabled = mutableStateOf(false)
     val guardianEnabled: State<Boolean> = _guardianEnabled
 
+    private val _overlayKeepAliveEnabled = mutableStateOf(false)
+    val overlayKeepAliveEnabled: State<Boolean> = _overlayKeepAliveEnabled
+
     private val _accessibilityGranted = mutableStateOf(false)
     val accessibilityGranted: State<Boolean> = _accessibilityGranted
 
@@ -317,7 +363,9 @@ class GuardianViewModel : androidx.lifecycle.ViewModel() {
     val canUseShell: State<Boolean> = _canUseShell
 
     fun refreshStatus(context: Context) {
-        _guardianEnabled.value = AppSettings.from(context).accessibilityGuardEnabled()
+        val settings = AppSettings.from(context)
+        _guardianEnabled.value = settings.permissionGuardianEnabled()
+        _overlayKeepAliveEnabled.value = settings.accessibilityOverlayKeepAliveEnabled()
         _accessibilityGranted.value = PermissionManager.isGranted(
             context,
             PermissionManager.ACCESSIBILITY
@@ -326,9 +374,8 @@ class GuardianViewModel : androidx.lifecycle.ViewModel() {
     }
 
     fun setGuardianEnabled(context: Context, enabled: Boolean) {
-        AppSettings.from(context).setAccessibilityGuardEnabled(enabled)
+        AppSettings.from(context).setPermissionGuardianEnabled(enabled)
         _guardianEnabled.value = enabled
-        AccessibilityKeepAliveManager.refreshOverlayForCurrentService(context)
 
         if (enabled) {
             DebugLogger.i(TAG, "启动权限守护服务")
@@ -337,6 +384,12 @@ class GuardianViewModel : androidx.lifecycle.ViewModel() {
             DebugLogger.i(TAG, "停止权限守护服务")
             PermissionGuardianService.stop(context)
         }
+    }
+
+    fun setOverlayKeepAliveEnabled(context: Context, enabled: Boolean) {
+        AppSettings.from(context).setAccessibilityOverlayKeepAliveEnabled(enabled)
+        _overlayKeepAliveEnabled.value = enabled
+        AccessibilityKeepAliveManager.refreshOverlayForCurrentService(context)
     }
 
     override fun onCleared() {
