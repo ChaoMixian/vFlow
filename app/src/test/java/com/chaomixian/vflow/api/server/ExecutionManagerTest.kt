@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -364,23 +363,26 @@ class ExecutionManagerTest {
     }
 
     @Test
-    fun `async false waits for the real terminal state`() = runTest {
+    fun `async false returns running and polling reaches completed`() = runTest {
         val handle = FakeHandle("workflow-194_sync")
         val manager = manager(
             handle,
             MutableSharedFlow(extraBufferCapacity = 16),
             this
         )
-        backgroundScope.launch {
-            delay(100)
-            handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, null))
-        }
 
         val detail = manager.executeWorkflow(workflow.id, async = false)
 
-        assertEquals(ExecutionStatus.COMPLETED, detail.status)
+        assertEquals(ExecutionStatus.RUNNING, detail.status)
+        assertNull(detail.completedAt)
         assertEquals(handle.instanceId, detail.executionId)
-        assertNotNull(detail.completedAt)
+
+        handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, null))
+        advanceUntilIdle()
+
+        val completed = manager.getExecutionDetail(handle.instanceId)!!
+        assertEquals(ExecutionStatus.COMPLETED, completed.status)
+        assertNotNull(completed.completedAt)
     }
 
     @Test

@@ -162,6 +162,14 @@ HTTP 路由已经覆盖本 ADR 涉及的全部端点：
 - **已知缺口**：模块失败时 `WorkflowExecutor` 仍会打开现有错误浮窗并等待用户关闭后才发布终态，因此纯后台 API 调用在浮窗关闭前会短暂保持 `running`；该行为属于既有 UI 交互路径，阶段 B 未改动，需另行评估是否改为非阻塞提示。
 - **验证**：`:app:testDebugUnitTest` 804 项、0 失败；新增 5 项日志/错误/越界测试；`:app:assembleDebug` 通过；vflow36 成功路径 `/logs` 8 行、失败路径 `failed` + 真实错误 + `/logs` 6 行，crash buffer 无 FATAL。
 
+### 阶段 C（2026-12-22，[#194](https://github.com/Chaomixian/vFlow/issues/194)，PR [#217](https://github.com/Chaomixian/vFlow/pull/217)）
+
+- **始终异步**：`ExecutionManager.executeWorkflow` 删除 `async=false` 的 `awaitTerminal()` 等待分支；所有请求注册实例后立即返回 `running` 句柄。请求模型继续接受 `async` 与 `timeout`（JSON 兼容），KDoc 标注废弃，取值不再影响行为；响应四字段名不变。
+- **兼容清理**：删除不再使用的 `Mutex`/`withLock`；确认 API 目录不再出现 `WorkflowExecutor.execute(`、`handleExecutionError`、`executionLogs` 与 `exec-` ID 生成。`ExecutionStatus.TIMEOUT` 保留用于旧客户端反序列化，注释明确生产路径不产生，执行器超时仍投影为 `cancelled`。
+- **废弃数据字段**：`outputs`/`variables` 保持 `emptyMap()` 与现有 JSON 字段，数据模型与 API 文档标注废弃，不新增数据来源、不删除字段。
+- **静态门禁**：新增 `ExecutionApiOwnershipTest`，扫描 `app/src/main/java/com/chaomixian/vflow/api` 的 Kotlin 源，禁止上述遗留代码；`status = ExecutionStatus.COMPLETED` 只允许出现在 `toTerminal`/`applyState` 终态映射函数内。门禁自身包含临时违规源测试，并在开发期用真实 API 目录中的临时文件自证会失败后删除。
+- **验证**：`:app:testDebugUnitTest` 824 项、0 失败（新增 3 项门禁测试；原 `async=false` 等待测试改为立即 `running` 后轮询 `completed`）；`:app:assembleDebug` 通过；vflow36 上 `POST /execute` 携带 `"async": false` 在 11 ms 内返回 `running`，轮询 1 秒后为 `completed`，`/logs` 8 行、`error` 为 null，crash buffer 无 FATAL。
+
 ## References
 
 - `app/src/main/java/com/chaomixian/vflow/api/server/ExecutionManager.kt`

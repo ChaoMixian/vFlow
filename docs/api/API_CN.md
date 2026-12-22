@@ -732,13 +732,17 @@ Content-Type: application/json
 }
 ```
 
+`async` 与 `timeout` 已废弃。它们仅为 JSON 兼容而保留，不再影响行为：所有执行都是异步的。
+`async: false` 不再等待终态；请轮询 `GET /api/v1/executions/{executionId}` 获取
+`completed`、`failed` 或 `cancelled`。
+
 **响应** (202 Accepted):
 ```json
 {
   "code": 0,
   "message": "Workflow execution started",
   "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
+    "executionId": "550e8400-e29b-41d4-a716-446655440000_9c8f5a1e",
     "workflowId": "550e8400-e29b-41d4-a716-446655440000",
     "status": "running",
     "startedAt": 1704067200000
@@ -746,28 +750,7 @@ Content-Type: application/json
 }
 ```
 
-**同步执行响应** (200 OK) 当 `async: false`:
-```json
-{
-  "code": 0,
-  "message": "Workflow completed",
-  "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
-    "status": "completed",
-    "startedAt": 1704067200000,
-    "completedAt": 1704067260000,
-    "duration": 60000,
-    "outputs": {
-      "step-001": {
-        "result": {
-          "type": "string",
-          "value": "Success"
-        }
-      }
-    }
-  }
-}
-```
+启动响应不会返回终态。`executionId` 是不透明的实例 ID，其前缀不属于 API 契约。
 
 **错误响应**:
 - `404 Not Found`: 工作流不存在
@@ -798,7 +781,7 @@ Authorization: Bearer <token>
   "code": 0,
   "message": "success",
   "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
+    "executionId": "550e8400-e29b-41d4-a716-446655440000_9c8f5a1e",
     "workflowId": "550e8400-e29b-41d4-a716-446655440000",
     "workflowName": "自动回复微信",
     "status": "running",
@@ -812,31 +795,22 @@ Authorization: Bearer <token>
     "startedAt": 1704067200000,
     "completedAt": null,
     "duration": null,
-    "outputs": {
-      "step-001": {
-        "notificationContent": {
-          "type": "string",
-          "value": "Hello"
-        }
-      }
-    },
+    "outputs": {},
     "error": null,
-    "variables": {
-      "counter": {
-        "type": "number",
-        "value": 5
-      }
-    }
+    "variables": {}
   }
 }
 ```
+
+`outputs` 与 `variables` 已废弃。字段为 JSON 兼容而保留，但由于没有可靠的实例数据来源，
+始终为空对象。
 
 **状态值**:
 - `running`: 正在执行
 - `completed`: 成功完成
 - `failed`: 执行失败
 - `cancelled`: 用户取消
-- `timeout`: 超出最大执行时间
+- `timeout`: 已废弃，仅为旧客户端保留；执行 API 不会产生该值，执行器超时投影为 `cancelled`
 
 **错误响应**:
 - `404 Not Found`: 执行不存在
@@ -865,7 +839,7 @@ Authorization: Bearer <token>
   "code": 0,
   "message": "Execution stopped",
   "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
+    "executionId": "550e8400-e29b-41d4-a716-446655440000_9c8f5a1e",
     "stoppedAt": 1704067260000,
     "status": "cancelled"
   }
@@ -979,7 +953,7 @@ Authorization: Bearer <token>
   "data": {
     "executions": [
       {
-        "executionId": "exec-001",
+        "executionId": "wf-001_1a2b3c4d",
         "workflowId": "wf-001",
         "workflowName": "自动回复微信",
         "status": "completed",
@@ -989,7 +963,7 @@ Authorization: Bearer <token>
         "triggeredBy": "manual"
       },
       {
-        "executionId": "exec-002",
+        "executionId": "wf-001_5e6f7a8b",
         "workflowId": "wf-001",
         "workflowName": "自动回复微信",
         "status": "failed",
@@ -2136,8 +2110,8 @@ X-RateLimit-Reset: 1704067260000
 - 只请求必要的字段
 
 ### 4. 工作流执行
-- 对长时间运行的工作流使用`async: true`
-- 通过GET /api/v1/executions/{id}轮询执行状态
+- 执行始终异步；`async` 只是兼容用的废弃字段
+- 通过GET /api/v1/executions/{id}轮询执行状态，直到进入终态
 - 实现适当的超时处理
 
 ### 5. 导入/导出

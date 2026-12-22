@@ -14,12 +14,20 @@ enum class ExecutionStatus {
     FAILED,
     @SerializedName("cancelled")
     CANCELLED,
+    /**
+     * 保留用于旧客户端反序列化；生产路径不会产生 TIMEOUT。
+     * 执行器超时当前投影为 [CANCELLED]。
+     */
     @SerializedName("timeout")
     TIMEOUT
 }
 
 /**
  * 执行工作流请求
+ *
+ * @property async 已废弃：所有执行始终异步并立即返回 `running`；
+ *   仅为 JSON 兼容保留，请轮询 `GET /executions/{id}`。
+ * @property timeout 已废弃且未使用；执行超时由执行器自身管理。
  */
 data class ExecuteWorkflowRequest(
     @SerializedName("input_variables")
@@ -53,6 +61,11 @@ data class CurrentStepInfo(
 
 /**
  * 执行详情
+ *
+ * @property outputs 已废弃：当前没有可靠的实例输出来源，始终为空对象；
+ *   字段仅为 JSON 兼容保留，后续迁移另行登记。
+ * @property variables 已废弃：当前没有可靠的实例变量来源，始终为空对象；
+ *   字段仅为 JSON 兼容保留，后续迁移另行登记。
  */
 data class ExecutionDetail(
     @SerializedName("execution_id")

@@ -732,13 +732,18 @@ Content-Type: application/json
 }
 ```
 
+`async` and `timeout` are deprecated. They remain accepted for JSON compatibility but
+have no effect: every execution is asynchronous. `async: false` no longer waits for a
+terminal state; poll `GET /api/v1/executions/{executionId}` for `completed`, `failed`,
+or `cancelled`.
+
 **Response** (202 Accepted):
 ```json
 {
   "code": 0,
   "message": "Workflow execution started",
   "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
+    "executionId": "550e8400-e29b-41d4-a716-446655440000_9c8f5a1e",
     "workflowId": "550e8400-e29b-41d4-a716-446655440000",
     "status": "running",
     "startedAt": 1704067200000
@@ -746,28 +751,8 @@ Content-Type: application/json
 }
 ```
 
-**Synchronous Execution Response** (200 OK) when `async: false`:
-```json
-{
-  "code": 0,
-  "message": "Workflow completed",
-  "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
-    "status": "completed",
-    "startedAt": 1704067200000,
-    "completedAt": 1704067260000,
-    "duration": 60000,
-    "outputs": {
-      "step-001": {
-        "result": {
-          "type": "string",
-          "value": "Success"
-        }
-      }
-    }
-  }
-}
-```
+The start response never contains a terminal status. The `executionId` is an opaque
+instance ID; its prefix is not part of the API contract.
 
 **Error Responses**:
 - `404 Not Found`: Workflow not found
@@ -798,7 +783,7 @@ Authorization: Bearer <token>
   "code": 0,
   "message": "success",
   "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
+    "executionId": "550e8400-e29b-41d4-a716-446655440000_9c8f5a1e",
     "workflowId": "550e8400-e29b-41d4-a716-446655440000",
     "workflowName": "Auto Reply WeChat",
     "status": "running",
@@ -812,31 +797,23 @@ Authorization: Bearer <token>
     "startedAt": 1704067200000,
     "completedAt": null,
     "duration": null,
-    "outputs": {
-      "step-001": {
-        "notificationContent": {
-          "type": "string",
-          "value": "Hello"
-        }
-      }
-    },
+    "outputs": {},
     "error": null,
-    "variables": {
-      "counter": {
-        "type": "number",
-        "value": 5
-      }
-    }
+    "variables": {}
   }
 }
 ```
+
+`outputs` and `variables` are deprecated. The fields remain in the JSON response for
+compatibility but are always empty objects because no reliable instance source exists.
 
 **Status Values**:
 - `running`: Currently executing
 - `completed`: Finished successfully
 - `failed`: Failed with error
 - `cancelled`: Cancelled by user
-- `timeout`: Exceeded max execution time
+- `timeout`: Deprecated; retained for old clients only. The execution API never produces
+  this value, and executor timeouts are projected as `cancelled`.
 
 **Error Responses**:
 - `404 Not Found`: Execution not found
@@ -865,7 +842,7 @@ Authorization: Bearer <token>
   "code": 0,
   "message": "Execution stopped",
   "data": {
-    "executionId": "exec-550e8400-e29b-41d4-a716-446655440000",
+    "executionId": "550e8400-e29b-41d4-a716-446655440000_9c8f5a1e",
     "stoppedAt": 1704067260000,
     "status": "cancelled"
   }
@@ -979,7 +956,7 @@ Authorization: Bearer <token>
   "data": {
     "executions": [
       {
-        "executionId": "exec-001",
+        "executionId": "wf-001_1a2b3c4d",
         "workflowId": "wf-001",
         "workflowName": "Auto Reply WeChat",
         "status": "completed",
@@ -989,7 +966,7 @@ Authorization: Bearer <token>
         "triggeredBy": "manual"
       },
       {
-        "executionId": "exec-002",
+        "executionId": "wf-001_5e6f7a8b",
         "workflowId": "wf-001",
         "workflowName": "Auto Reply WeChat",
         "status": "failed",
@@ -2136,8 +2113,8 @@ X-RateLimit-Reset: 1704067260000
 - Request only necessary fields
 
 ### 4. Workflow Execution
-- Use `async: true` for long-running workflows
-- Poll execution status via GET /api/v1/executions/{id}
+- Execution is always asynchronous; `async` is a deprecated compatibility field
+- Poll execution status via GET /api/v1/executions/{id} until it reaches a terminal state
 - Implement proper timeout handling
 
 ### 5. Import/Export
