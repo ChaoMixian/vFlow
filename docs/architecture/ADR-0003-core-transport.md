@@ -123,10 +123,10 @@ App 与 Core 当前使用手写 JSON 协议，没有 Token、握手或传输层�
 
 ### 阶段 1：TCP 只绑定 loopback（2026-12-22）
 
-- Issue：[#193](https://github.com/Chaomixian/vFlow/issues/193)；PR：本 PR；提交：`fix(core): bind master TCP to loopback only (#193)`，哈希见 PR。
+- Issue：[#193](https://github.com/Chaomixian/vFlow/issues/193)；PR：[#195](https://github.com/Chaomixian/vFlow/pull/195)；合并提交：[`efda205c`](https://github.com/Chaomixian/vFlow/commit/efda205ce36ab4930efd612b262b38949c319ebb)。
 - 实现：`Config.BIND_ADDRESS` 改为 `Config.LOCALHOST`，TCP Master 监听仍使用 `Config.PORT_MASTER = 19999`；端口、路由表、协议、Unix socket 路径、启动参数与默认 transport 均未改变。
 - 门禁：新增 `CoreTransportBindingTest`，断言绑定常量为 `127.0.0.1`，并扫描 `core/src/main` 与 `app/src/main` 的生产 Kotlin 源码禁止 `0.0.0.0` 字面量；PR CI 增加 `:core:test`。
-- 验证（本 PR 实际执行）：`./gradlew :core:test --no-daemon --console=plain` 2 项、0 失败；`./gradlew :app:testDebugUnitTest --no-daemon --console=plain -q` 779 项、0 失败；`./gradlew :app:assembleDebug --no-daemon --console=plain -q` 通过。
+- 验证（PR #195 实际执行）：`./gradlew :core:test --no-daemon --console=plain` 2 项、0 失败；`./gradlew :app:testDebugUnitTest --no-daemon --console=plain -q` 779 项、0 失败；`./gradlew :app:assembleDebug --no-daemon --console=plain -q` 通过。
 - 设备证据（vflow36 AVD，`emulator-5554`，API 36，x86_64，adb root）：安装 `app-x86_64-debug.apk` 后以 UID 0 启动 Core；`ss -ltnp` 显示 `[::ffff:127.0.0.1]:19999`，`/proc/net/tcp6` 的 19999 监听行为 `0000000000000000FFFF00000100007F:4E1F`（IPv4-mapped `127.0.0.1`），无 `00000000:4E1F`，从 `eth0` 地址 `10.0.2.15:19999` 连接被拒绝；App 执行 Hello vFlow 两次均完成，Core `system/exec` 以 root 执行 `id` 返回 `uid=0(root)`，crash buffer 为空。
 - 说明：Android API 36 的 libcore 以 IPv6 dual-stack socket 表示 IPv4 loopback，因此本机 `/proc/net/tcp` 无 `0100007F:4E1F` 字面量，实测落在 `/proc/net/tcp6` 的 `::ffff:127.0.0.1`；绑定仍限定 loopback。该镜像的 toybox `su` 不支持 `-c`，UI 的 Root 启动卡片显示不可用，因此本次经 ADB（adbd root）启动，Core 进程 UID 为 0。
 - 回滚：恢复 `Config.BIND_ADDRESS` 的旧绑定值即可；无数据迁移。

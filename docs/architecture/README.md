@@ -3,7 +3,7 @@
 本文是 vFlow 的架构治理入口，用于记录当前权威实现、依赖方向、状态所有权、已知熵源和可执行约束。治理跟踪 Issue：[#171](https://github.com/Chaomixian/vFlow/issues/171)。
 
 - 基线审计提交：[`43cc2990`](https://github.com/Chaomixian/vFlow/commit/43cc2990175f935a63e08cbb709d05d4bbd5210a)
-- 本文核实基准：[`45bdfe53`](https://github.com/Chaomixian/vFlow/commit/45bdfe53738fd43ebe02cd576cf2ef69473bdb82)（`origin/master`）
+- 本文核实基准：[`41c8a1cc`](https://github.com/Chaomixian/vFlow/commit/41c8a1ccb8e6b4084c82aac6b570aee42fe7649b)（`origin/master`）
 
 ## 文档索引
 
@@ -48,7 +48,7 @@ Android 能力 / SharedPreferences / 文件 / vFlow Core TCP 或 Unix Socket
 App (VFlowCoreBridge)
         |
         v
-VFlowCore Master (19999 或 Unix socket)
+VFlowCore Master (127.0.0.1:19999 或 Unix socket)
         |
         +--> ShellWorker (20001)
         +--> RootWorker (20002)
@@ -84,7 +84,7 @@ VFlowCore Master (19999 或 Unix socket)
 | 磁贴映射持久化 | `JsonPrefsListStore` | `vflow_tiles` / `tile_list` 的唯一读写实现；`TileManager` 保留索引覆盖与补空逻辑 |
 | 执行运行时状态 | `WorkflowExecutor` | 持有运行实例、`instanceId`、取消句柄、终态和实时日志文件 |
 | 执行事件 | `ExecutionStateBus` | 广播运行、完成、取消、失败状态；不持久化 |
-| HTTP 执行记录 | `ExecutionManager` | API 自有 `executionId`、状态和日志；当前与执行器影子状态并存 |
+| HTTP 执行记录 | `ExecutionManager` | `executionId` 直接使用 `ExecutionInstance.instanceId`，状态与取消由执行器投影；日志和详细输出在阶段 B 接入 |
 | Core 逻辑生命周期 | `CoreManager` | 目标权威；负责状态机、健康检查和自动重启 |
 | Core 进程启动 | `CoreLauncher` | 部署 dex、启动进程、停止进程 |
 | Core 服务入口 | `CoreManagementService` | Intent 外壳；调用 `CoreLauncher` 或 `CoreManager` |
@@ -95,7 +95,7 @@ VFlowCore Master (19999 或 Unix socket)
 
 ### 执行状态现状
 
-`WorkflowExecutor` 是运行实例的权威，但 API 层 `ExecutionManager` 另存一套 `executionId` 记录并简化假设执行成功，且取消只改记录、不取消执行器实例。这是已登记熵源，候选方案见 [任务池](task-pool.md)。
+`WorkflowExecutor` 是运行实例的权威。阶段 A 后 API 层 `ExecutionManager` 的 `executionId` 直接使用 `ExecutionInstance.instanceId`，终态和取消由执行器投影，不再维护影子状态。剩余工作是阶段 B 接入实例日志与 `ExecutionDetail` 投影、阶段 C 清理 `async=false` 兼容垫片；候选方案见 [任务池](task-pool.md)。
 
 ### Core 生命周期现状
 
@@ -110,7 +110,7 @@ VFlowCore Master (19999 或 Unix socket)
 | 工作流门面 | `WorkflowManager.kt` | 只委托与通知，不重新实现存储 |
 | 文件夹持久化 | `data/storage/JsonPrefsListStore.kt` + `FolderManager.kt` | 存储、锁和损坏备份由 store 统一；Manager 只处理文件夹语义 |
 | 磁贴映射持久化 | `data/storage/JsonPrefsListStore.kt` + `TileManager.kt` | 存储、锁和损坏备份由 store 统一；Manager 只处理磁贴索引语义 |
-| 模块注册 | `ModuleRegistry.kt` | 模块 ID 唯一性目前只告警，重复注册会覆盖 |
+| 模块注册 | `ModuleRegistry.kt` | 模块 ID 唯一；初始化期重复 fail-fast，运行期重复保留原实例并记录拒绝结果 |
 | 触发器处理器注册 | `TriggerHandlerRegistry.kt` | 与模块注册表分开维护 |
 | 执行实例 | `WorkflowExecutor.kt` | `instanceId`、取消、终态、日志文件 |
 | Core 进程 | `CoreLauncher.kt` + `core/.../VFlowCore.kt` | 启动与协议入口 |
@@ -131,9 +131,9 @@ VFlowCore Master (19999 或 Unix socket)
 
 ## 已记录熵源
 
-1. **执行权威分裂**：`WorkflowExecutor`、`ExecutionStateBus`、`ExecutionManager` 各自持有部分执行状态；`instanceId` 与 `executionId` 不统一，取消、终态和日志无法由一个对象回答。
+1. **执行权威分裂**：`WorkflowExecutor`、`ExecutionStateBus`、`ExecutionManager` 仍各自持有部分执行状态；阶段 A 已统一 `instanceId`/`executionId`、终态和取消，日志与详细输出投影仍待阶段 B/C 收敛。
 2. **Core 多入口与双向保活**：`CoreManager`、`CoreLauncher`、`CoreManagementService`、`VFlowCoreBridge`、`TriggerService` 均可触达启动；Core 守护 App，App 守护 Core，缺少单点仲裁。
-3. **双注册表**：`ModuleRegistry` 与 `TriggerHandlerRegistry` 分别手写触发器 ID；重复 ID 只告警并覆盖，外部模块冲突没有 fail-fast。
+3. **双注册表**：`ModuleRegistry` 与 `TriggerHandlerRegistry` 仍分别手写触发器 ID；阶段 1 已让模块重复 ID 拒绝注册并保留原实例，外部 provider 先到先得，阶段 2 UI 呈现仍未实施。
 4. **手写协议字符串**：`target`、`method`、字段名分散在 App 与 Core；路由表、桥接器和 Wrapper 之间没有共享 schema 或常量。
 5. **TCP 认证边界不可见**：Core Master 曾默认绑定 `0.0.0.0:19999`，阶段 1 已收紧为 `127.0.0.1`（[ADR-0003](ADR-0003-core-transport.md)）；协议仍是明文 JSON，无 Token/握手认证，App HTTP API 的 Token 认证不保护 Core Socket。
 
@@ -143,7 +143,7 @@ VFlowCore Master (19999 或 Unix socket)
 
 - 每类状态只能有一个所有者；其他组件查询或订阅，不复制权威状态。
 - 新状态必须先写清所有者、生命周期、持久化方式和失效策略。
-- 现有反例：`WorkflowRepository` 已拥有工作流定义，`ExecutionManager` 尚与 `WorkflowExecutor` 分裂。
+- 现有反例：`WorkflowRepository` 已拥有工作流定义；`ExecutionManager` 的阶段 A 已投影执行实例，但日志与详细输出仍待阶段 B/C 收敛。
 
 ### 2. Canonical Implementation
 
