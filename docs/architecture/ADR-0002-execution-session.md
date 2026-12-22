@@ -162,7 +162,7 @@ HTTP 路由已经覆盖本 ADR 涉及的全部端点：
 - **已知缺口**：模块失败时 `WorkflowExecutor` 仍会打开现有错误浮窗并等待用户关闭后才发布终态，因此纯后台 API 调用在浮窗关闭前会短暂保持 `running`；该行为属于既有 UI 交互路径，阶段 B 未改动，需另行评估是否改为非阻塞提示。
 - **验证**：`:app:testDebugUnitTest` 804 项、0 失败；新增 5 项日志/错误/越界测试；`:app:assembleDebug` 通过；vflow36 成功路径 `/logs` 8 行、失败路径 `failed` + 真实错误 + `/logs` 6 行，crash buffer 无 FATAL。
 
-### 阶段 C（2026-12-22，[#194](https://github.com/Chaomixian/vFlow/issues/194)）
+### 阶段 C（2026-12-22，[#194](https://github.com/Chaomixian/vFlow/issues/194)，PR [#217](https://github.com/Chaomixian/vFlow/pull/217)）
 
 - **始终异步**：`ExecutionManager.executeWorkflow` 删除 `async=false` 的 `awaitTerminal()` 等待分支；所有请求注册实例后立即返回 `running` 句柄。请求模型继续接受 `async` 与 `timeout`（JSON 兼容），KDoc 标注废弃，取值不再影响行为；响应四字段名不变。
 - **兼容清理**：删除不再使用的 `Mutex`/`withLock`；确认 API 目录不再出现 `WorkflowExecutor.execute(`、`handleExecutionError`、`executionLogs` 与 `exec-` ID 生成。`ExecutionStatus.TIMEOUT` 保留用于旧客户端反序列化，注释明确生产路径不产生，执行器超时仍投影为 `cancelled`。
