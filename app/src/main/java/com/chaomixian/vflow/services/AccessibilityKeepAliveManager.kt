@@ -89,7 +89,7 @@ object AccessibilityKeepAliveManager {
     }
 
     private fun isOverlayKeepAliveEnabled(context: Context): Boolean {
-        return AppSettings.from(context).accessibilityGuardEnabled()
+        return AppSettings.from(context).accessibilityOverlayKeepAliveEnabled()
     }
 
     private fun shouldAttemptQuickSettingsRecovery(context: Context): Boolean {

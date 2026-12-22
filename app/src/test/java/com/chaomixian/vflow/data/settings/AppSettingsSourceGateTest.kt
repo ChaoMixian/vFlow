@@ -1,5 +1,6 @@
 package com.chaomixian.vflow.data.settings
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +21,8 @@ class AppSettingsSourceGateTest {
     private val booleanSettingsKeys = listOf(
         "accessibilityDisguiseEnabled",
         "accessibilityGuardEnabled",
+        "permission_guardian_enabled",
+        "accessibility_overlay_keep_alive_enabled",
         "autoEnableAccessibility",
         "core_auto_start_enabled",
         "forceKeepAliveEnabled",
@@ -93,11 +96,15 @@ class AppSettingsSourceGateTest {
             "getBoolean(\"mutual_keep_alive_enabled\"",
             "getBoolean(\"accessibilityDisguiseEnabled\"",
             "getBoolean(\"accessibilityGuardEnabled\"",
+            "getBoolean(\"permission_guardian_enabled\"",
+            "getBoolean(\"accessibility_overlay_keep_alive_enabled\"",
             "getBoolean(\"autoEnableAccessibility\"",
             "getBoolean(\"core_auto_start_enabled\"",
             "getBoolean(\"forceKeepAliveEnabled\"",
             "putBoolean(\"accessibilityDisguiseEnabled\"",
             "putBoolean(\"accessibilityGuardEnabled\"",
+            "putBoolean(\"permission_guardian_enabled\"",
+            "putBoolean(\"accessibility_overlay_keep_alive_enabled\"",
             "putBoolean(\"autoEnableAccessibility\"",
             "putBoolean(\"core_auto_start_enabled\"",
             "putBoolean(\"forceKeepAliveEnabled\"",
@@ -114,6 +121,23 @@ class AppSettingsSourceGateTest {
             .toList()
 
         assertFalse("Direct settings parsing remains: $offenders", offenders.isNotEmpty())
+    }
+
+    @Test
+    fun `legacy guard key constant is confined to the migration read`() {
+        val source = readMainSource("com/chaomixian/vflow/data/settings/AppSettings.kt")
+        val migrationBody = functionBody(source, "private fun migrateLegacyGuardSettingIfNeeded()")
+        val nonDeclarationUsages = source.lines()
+            .filter { it.contains("KEY_ACCESSIBILITY_GUARD_ENABLED") }
+            .filterNot { it.contains("internal const val") }
+
+        assertEquals(2, nonDeclarationUsages.size)
+        nonDeclarationUsages.forEach { line ->
+            assertTrue(
+                "Legacy guard key usage outside migration helper: ${line.trim()}",
+                migrationBody.contains(line.trim())
+            )
+        }
     }
 
     @Test
@@ -137,6 +161,24 @@ class AppSettingsSourceGateTest {
         val file = File(projectRoot(), "app/src/main/java/$relativePath")
         assertTrue("Missing source: $file", file.isFile)
         return file.readText()
+    }
+
+    private fun functionBody(source: String, signature: String): String {
+        val signatureStart = source.indexOf(signature)
+        assertTrue("Missing function signature: $signature", signatureStart >= 0)
+        val bodyStart = source.indexOf('{', signatureStart)
+        assertTrue("Missing function body: $signature", bodyStart >= 0)
+        var depth = 0
+        for (index in bodyStart until source.length) {
+            when (source[index]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return source.substring(bodyStart, index + 1)
+                }
+            }
+        }
+        error("Unbalanced function body for $signature")
     }
 
     private fun projectRoot(): File {

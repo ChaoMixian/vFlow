@@ -4,7 +4,7 @@ package com.chaomixian.vflow.services
  * BootReceiver 需要的开关快照，保持为纯数据，便于 JVM 单测覆盖组合。
  */
 data class BootStartupSettings(
-    val accessibilityGuardEnabled: Boolean,
+    val permissionGuardianEnabled: Boolean,
     val coreAutoStartEnabled: Boolean,
 )
 
@@ -21,6 +21,6 @@ data class BootStartupActions(
 fun bootActions(settings: BootStartupSettings): BootStartupActions =
     BootStartupActions(
         startTriggerService = true,
-        startPermissionGuardian = settings.accessibilityGuardEnabled,
+        startPermissionGuardian = settings.permissionGuardianEnabled,
         startCore = settings.coreAutoStartEnabled,
     )

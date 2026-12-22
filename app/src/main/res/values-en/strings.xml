@@ -1243,7 +1243,10 @@
     <string name="permission_guardian_description">Permission Guardian periodically checks key permissions and automatically re-grants them if revoked by the system. Requires Root or Shizuku permission.</string>
     <string name="permission_guardian_accessibility_title">Accessibility Service</string>
     <string name="permission_guardian_accessibility_desc">Required for core automation features like tapping and finding elements</string>
-    <string name="permission_guardian_enable_guard">Enable Guardian</string>
+    <string name="permission_guardian_guardian_switch">Permission Guardian</string>
+    <string name="permission_guardian_guardian_switch_desc">Auto-grants permissions and runs a persistent foreground service</string>
+    <string name="permission_guardian_overlay_switch">Accessibility Keep-Alive</string>
+    <string name="permission_guardian_overlay_switch_desc">A 1×1 overlay that reduces the chance of being reclaimed by the system</string>
     <string name="permission_guardian_open_settings">Open System Settings</string>
     <string name="permission_guardian_status_granted">Granted</string>
     <string name="permission_guardian_status_denied">Denied</string>

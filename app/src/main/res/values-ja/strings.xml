@@ -1181,7 +1181,10 @@
     <string name="permission_guardian_description">権限ガード機能は、主要な権限のステータスを定期的にチェックします。権限がシステムによって取り消されたことが判明した場合、システムは自動的に再権限を試みます。使用するには Root または Shizuku 権限が必要です。</string>
     <string name="permission_guardian_accessibility_title">アクセシビリティサービス</string>
     <string name="permission_guardian_accessibility_desc">クリックや検索などのコア機能を自動化するために必要な権限</string>
-    <string name="permission_guardian_enable_guard">デーモンを有効にする</string>
+    <string name="permission_guardian_guardian_switch">許可ガード</string>
+    <string name="permission_guardian_guardian_switch_desc">権限を自動で補完し、常駐フォアグラウンドサービスを実行します</string>
+    <string name="permission_guardian_overlay_switch">アクセシビリティ常駐</string>
+    <string name="permission_guardian_overlay_switch_desc">1×1 のオーバーレイでシステムによる回収確率を下げます</string>
     <string name="permission_guardian_open_settings">システム設定を開く</string>
     <string name="permission_guardian_status_granted">認可された</string>
     <string name="permission_guardian_status_denied">無許可</string>

@@ -20,7 +20,7 @@ class BootReceiver : BroadcastReceiver() {
         val appSettings = AppSettings.from(context)
         val actions = bootActions(
             BootStartupSettings(
-                accessibilityGuardEnabled = appSettings.accessibilityGuardEnabled(),
+                permissionGuardianEnabled = appSettings.permissionGuardianEnabled(),
                 coreAutoStartEnabled = appSettings.coreAutoStartEnabled(),
             )
         )
