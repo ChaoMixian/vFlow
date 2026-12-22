@@ -32,7 +32,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +47,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chaomixian.vflow.R
+import com.chaomixian.vflow.core.keepalive.KeepAliveStatus
+import com.chaomixian.vflow.core.keepalive.KeepAliveStatusSource
 import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.core.locale.toast
 import com.chaomixian.vflow.data.settings.AppSettings
@@ -53,6 +57,7 @@ import com.chaomixian.vflow.data.settings.OemFamily
 import com.chaomixian.vflow.data.settings.OemSurvivalGuide
 import com.chaomixian.vflow.data.settings.OemSurvivalItem
 import com.chaomixian.vflow.data.settings.OemSurvivalItemType
+import com.chaomixian.vflow.services.AndroidKeepAliveStatusSource
 import com.chaomixian.vflow.ui.common.VFlowTheme
 
 class OemSurvivalGuideActivity : ComponentActivity() {
@@ -81,11 +86,15 @@ fun OemSurvivalGuideScreen(
     guide: OemSurvivalGuide = OemSurvivalGuide.forManufacturer(
         Build.MANUFACTURER,
         Build.BRAND
-    )
+    ),
+    keepAliveStatusSource: KeepAliveStatusSource? = null
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
     val settings = remember(appContext) { AppSettings.from(appContext) }
+    val statusSource = remember(keepAliveStatusSource, appContext) {
+        keepAliveStatusSource ?: AndroidKeepAliveStatusSource(appContext)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var batteryOptimizationIgnored by remember {
         mutableStateOf(isBatteryOptimizationIgnored(appContext))
@@ -93,17 +102,29 @@ fun OemSurvivalGuideScreen(
     var guidedItems by remember {
         mutableStateOf(loadGuidedItems(settings, guide))
     }
+    var keepAliveStatus by remember { mutableStateOf<KeepAliveStatus?>(null) }
+    var resumeCount by remember { mutableIntStateOf(0) }
 
     DisposableEffect(lifecycleOwner, guide) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 batteryOptimizationIgnored = isBatteryOptimizationIgnored(appContext)
                 guidedItems = loadGuidedItems(settings, guide)
+                resumeCount += 1
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            resumeCount += 1
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(resumeCount, statusSource) {
+        if (resumeCount > 0) {
+            keepAliveStatus = statusSource.sample()
         }
     }
 
@@ -136,6 +157,8 @@ fun OemSurvivalGuideScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            KeepAliveStatusCard(status = keepAliveStatus)
+
             GuideIntroCard(vendorLabel = vendorLabel)
 
             BatteryOptimizationCard(
