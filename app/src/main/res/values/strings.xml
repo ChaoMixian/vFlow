@@ -477,6 +477,11 @@
     <string name="editor_toast_block_parts_restored">已恢复 %d 个缺失块步骤</string>
     <string name="editor_toast_invalid_move">无效的移动</string>
     <string name="editor_toast_unknown_modules_removed">已自动移除 %d 个未知或已过时的模块。</string>
+    <string name="editor_toast_missing_modules_retained">检测到 %d 个引用了缺失或被拒绝模块的步骤，已保留这些步骤。</string>
+    <string name="editor_missing_modules_banner">有 %1$d 个步骤引用了缺失或被拒绝的模块。步骤已保留，但它们无法编辑或执行。</string>
+    <string name="editor_missing_module_title">模块不可用：%1$s</string>
+    <string name="editor_missing_module_rejected">该模块已被拒绝：%1$s</string>
+    <string name="editor_missing_module_not_installed">模块未安装或已移除。步骤已保留，可手动删除或安装对应模块。</string>
     <string name="editor_button_stop">停止</string>
     <string name="editor_toast_workflow_saved">工作流已保存</string>
     <string name="editor_dialog_overwrite_title">覆盖现有步骤？</string>
@@ -528,6 +533,15 @@
     <string name="dialog_install_failed">安装失败</string>
     <string name="header_user_modules">用户模块 (%d)</string>
     <string name="header_builtin_modules">内置模块 (%d)</string>
+    <string name="header_rejected_modules">被拒绝的外部模块 (%d)</string>
+    <string name="rejected_module_id">模块 ID：%1$s</string>
+    <string name="rejected_module_provider">Provider：%1$s</string>
+    <string name="rejected_module_reason_builtin">原因：与内建或本地模块冲突，已保留现有模块</string>
+    <string name="rejected_module_reason_provider">原因：与其他外部 provider 冲突，已保留排序靠前的 provider</string>
+    <string name="rejected_module_reason_unknown">原因：模块 ID 已被现有模块占用</string>
+    <string name="rejected_module_existing_source">现有来源：%1$s</string>
+    <string name="rejected_module_existing_provider">现有 provider：%1$s</string>
+    <string name="rejected_module_read_only_hint">该模块未被加载；工作流中的引用会显示为不可用。此处不提供强行覆盖。</string>
     <string name="text_no_modules">暂无模块</string>
     <string name="label_module_id">模块ID</string>
     <string name="label_no_input_params">无输入参数</string>
