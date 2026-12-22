@@ -1,5 +1,6 @@
 package com.chaomixian.vflow.services
 
+import com.chaomixian.vflow.shell.ShellProcessResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

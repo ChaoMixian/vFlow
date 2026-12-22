@@ -14,6 +14,7 @@ import com.chaomixian.vflow.data.settings.ShellPreferenceMode
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.core.logging.LogManager
+import com.chaomixian.vflow.shell.ShellProcessResult
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

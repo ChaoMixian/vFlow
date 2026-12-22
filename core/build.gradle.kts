@@ -160,6 +160,8 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
 }
 
 dependencies {
+    implementation(project(":shell"))
+
     // 仅编译时依赖 android.jar (运行时由系统提供)
     compileOnly(files(androidJar))
 
