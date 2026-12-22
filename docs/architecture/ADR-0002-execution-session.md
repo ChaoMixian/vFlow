@@ -137,6 +137,20 @@ HTTP 路由已经覆盖本 ADR 涉及的全部端点：
 - 当前执行历史只在内存中，进程死亡后丢失；是否持久化到文件或数据库不在本 ADR，需单独决策。
 - 如果 API 进程与执行器未来拆到不同进程，`ExecutionInstance` 不能跨进程传递；本 ADR 以当前同进程 API 为前提。
 
+## Implementation record
+
+### 阶段 A（2026-12-22，[#194](https://github.com/Chaomixian/vFlow/issues/194)）
+
+- `ExecutionManager` 新增可注入的 `ExecutionLauncher` / `ExecutionHandle` seam；生产实现包装 `WorkflowExecutor.executeInstance`，测试实现返回可控句柄。
+- `executionId` 直接使用 `ExecutionInstance.instanceId`；记录只保存工作流名称、开始时间、最新状态、终态错误摘要与日志引用，终态由异步 `awaitTerminal()` 投影，`currentStepIndex` 由 `ExecutionStateBus` 的 `Running` 事件更新。
+- 状态严格映射为 `Finished→completed`、`Failure→failed`、`Cancelled→cancelled`、无终态→`running`；`TIMEOUT` 不再由执行 API 产生。`totalSteps` 取工作流步骤数，`currentStep` 在索引可解析时填充。
+- `stopExecution` 调用真实 `cancel()`，并通过 `withTimeoutOrNull(5s)` 等待终态；进入 `Cancelled` 或执行先完成返回 `true`，超时返回 `false` 且记录保持 `running`。
+- 删除 `handleExecutionError`、启动后无条件写 `COMPLETED`、`exec-<uuid>` 生成与合成日志写入。阶段 A 的 `/logs` 未接入实例日志来源，返回空列表与 `total=0`，留待阶段 B。
+- `async=false` 在兼容窗口内等待真实终态；默认 `async=true` 立即返回 `running`。该字段标记为待废弃，阶段 C 将使其与缺省值等价。
+- `ExecutionManager.close()` 幂等：仅取消自身创建的 scope，注入 scope 由调用方负责；`ApiService` 在创建新实例前及停止路径关闭旧实例，避免 `ExecutionStateBus` 收集协程累积。
+- 验证：`:app:testDebugUnitTest` 788 项、0 失败；新增 `ExecutionManagerTest` 9 项；`:app:assembleDebug` 通过；模拟器验证 `running→completed`、`stop` 后 `cancelled` 与执行日志 `EXECUTION_CANCELLED`，crash buffer 为空。
+- 遗留：阶段 B 接入实例日志与 `ExecutionDetail.error/outputs/variables`；阶段 C 删除 `async=false` 等待语义、残留影子字段与兼容垫片，并增加静态门禁。
+
 ## References
 
 - `app/src/main/java/com/chaomixian/vflow/api/server/ExecutionManager.kt`

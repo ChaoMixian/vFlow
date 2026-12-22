@@ -21,7 +21,7 @@
 
 | 候选 | 已完成部分 | 目标（未完成） | 删除项 | 前置决策 |
 |------|------------|----------------|--------|----------|
-| ExecutionSession | 无 | 以 `instanceId` 为唯一执行句柄，统一终态、日志和取消 | 删除 `ExecutionManager` 影子记录或改为只读投影 | 已决策（2026-12-22）：异步 job handle，旧响应字段保留（[ADR-0002](ADR-0002-execution-session.md)）；ExecutionManager API 补齐或删除仍待定 |
+| ExecutionSession | 阶段 A 已完成：`ExecutionManager` 通过可注入 launcher 投影 `ExecutionInstance` 与 `ExecutionStateBus`，`stop` 等待真实终态，`close` 按 scope 所有权释放且 `ApiService` 重启/停止时关闭旧实例（[#194](https://github.com/Chaomixian/vFlow/issues/194) / 本 PR）；阶段 B/C 待实施 | 阶段 B：实例日志与 `ExecutionDetail` 投影；阶段 C：废弃 `async` 并清理兼容垫片 | 删除 `ExecutionManager` 影子记录或改为只读投影 | 已决策（2026-12-22）：异步 job handle，旧响应字段保留（[ADR-0002](ADR-0002-execution-session.md)）；ExecutionManager API 补齐或删除仍待定 |
 | ModuleCatalog + Trigger manifest | 4a：`ModuleIds` 常量化、内建重复注册 fail-fast、源码门禁（[#177](https://github.com/Chaomixian/vFlow/issues/177) / [#178](https://github.com/Chaomixian/vFlow/pull/178)） | 单一模块/触发器注册表；剩余模块 ID 全量常量化；外部模块冲突策略 | 删除双份手写注册清单和静默覆盖 | 已决策（2026-12-22）：外部模块 ID 重复即拒绝（[ADR-0004](ADR-0004-external-module-id-conflicts.md)）；ActionModule 拆分仍待定 |
 | CoreManager 生命周期收敛 | 无 | `CoreManager` 成为唯一生命周期权威；统一启动、停止、健康检查和重启 | 删除多入口启动、重复健康监控和双向保活分支 | 双向保活仍待决策；Core TCP/Unix 绑定已决策（[ADR-0003](ADR-0003-core-transport.md)，2026-12-22） |
 | App-Core Protocol | 无 | 统一端点、请求/响应 schema、错误模型和认证边界 | 删除分散的 target/method 字面量和重复解析 | Core 绑定已决策（[ADR-0003](ADR-0003-core-transport.md)）；Execution API 已决策（[ADR-0002](ADR-0002-execution-session.md)）；日志隐私仍待决策 |
@@ -44,7 +44,7 @@
 已决策项标注日期与实施状态；未标注的条目仍待维护者确认。
 
 1. ~~Core TCP 绑定与认证~~：已决策（2026-12-22）；阶段 1（TCP 仅绑定 loopback）已完成（[#193](https://github.com/Chaomixian/vFlow/issues/193) / 本 PR），阶段 2/3（Unix 默认、移除 LAN 与重复路径）待实施。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0003](ADR-0003-core-transport.md)。
-2. ~~Execution API 是否改为异步 job handle~~：已决策（2026-12-22），待实施：异步 job handle，保留旧响应字段。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0002](ADR-0002-execution-session.md)。
+2. ~~Execution API 是否改为异步 job handle~~：已决策（2026-12-22）；阶段 A 已完成，阶段 B/C 待实施。见 [#191](https://github.com/Chaomixian/vFlow/issues/191)、[#194](https://github.com/Chaomixian/vFlow/issues/194) 与 [ADR-0002](ADR-0002-execution-session.md)。
 3. 双向保活是否保留。
 4. 工作流存储是否从 SharedPreferences 迁移到文件或 DB。
 5. ~~外部模块 ID 冲突策略~~：已决策（2026-12-22），待实施：外部模块与内建或彼此重复 ID 时拒绝注册并显示原因。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0004](ADR-0004-external-module-id-conflicts.md)。
