@@ -47,6 +47,11 @@ class AppSettings(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_DEFAULT_SHELL_MODE, mode.preferenceValue).apply()
     }
 
+    /**
+     * App→Core 自动拉起开关。
+     *
+     * Core→App 方向的唤醒仍由 Core 侧 App Watcher 常开执行；本批不改变该语义。
+     */
     fun mutualKeepAliveEnabled(): Boolean =
         prefs.getBoolean(KEY_MUTUAL_KEEP_ALIVE_ENABLED, true)
 

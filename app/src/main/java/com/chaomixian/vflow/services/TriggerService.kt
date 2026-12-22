@@ -30,6 +30,7 @@ import com.chaomixian.vflow.core.workflow.module.triggers.handlers.KeyEventTrigg
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.TriggerHandlerRegistry
 import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.extension.ExternalModuleManager
+import com.chaomixian.vflow.keepalive.KeepAliveRetryPolicy
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.data.settings.AppearanceManager
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -378,24 +380,34 @@ class TriggerService : Service() {
      */
     private fun startCoreWatcher() {
         coreWatcherJob = serviceScope.launch {
-            var restartAttempts = 0
-            val maxRestartAttempts = 10
-            val checkInterval = 30_000L // 30秒检查一次
+            var consecutiveFailures = 0
+            var coreWasUnavailable = false
+            var slowRetryLogged = false
 
-            DebugLogger.i(TAG, "Core Watcher: Starting to monitor vFlowCore process...")
+            DebugLogger.i(
+                TAG,
+                "Core Watcher: mechanism=app->core event=start " +
+                    "fastAttempts=${KeepAliveRetryPolicy.FAST_RETRY_ATTEMPTS} " +
+                    "fastIntervalMs=${KeepAliveRetryPolicy.FAST_RETRY_INTERVAL_MS} " +
+                    "slowIntervalMs=${KeepAliveRetryPolicy.SLOW_RETRY_INTERVAL_MS}"
+            )
 
-            while (!coroutineContext[Job]?.isCancelled!!) {
-                delay(checkInterval)
+            while (isActive) {
+                delay(KeepAliveRetryPolicy.nextDelay(consecutiveFailures))
 
                 val prefs = getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
                 val manualStopRequested = prefs.getBoolean(CoreManagementService.PREF_CORE_MANUAL_STOP_REQUESTED, false)
+                // 语义保持现状：该开关只控制 App→Core 的自动拉起；
+                // Core→App 方向仍由 VFlowCore 的 App Watcher 常开执行，本批不拆分开关。
                 val mutualKeepAliveEnabled = AppSettings.from(this@TriggerService).mutualKeepAliveEnabled()
 
                 if (manualStopRequested || !mutualKeepAliveEnabled) {
                     if (!VFlowCoreBridge.ping()) {
                         disableWorkflowsMissingCorePermissions()
+                        coreWasUnavailable = true
                     }
-                    restartAttempts = 0
+                    consecutiveFailures = 0
+                    slowRetryLogged = false
                     continue
                 }
 
@@ -403,32 +415,70 @@ class TriggerService : Service() {
                 val isCoreAlive = VFlowCoreBridge.ping()
 
                 if (!isCoreAlive) {
-                    DebugLogger.w(TAG, "Core Watcher: Core process not responding, attempting to restart...")
+                    val attempt = consecutiveFailures + 1
+                    DebugLogger.w(
+                        TAG,
+                        "keepalive mechanism=app->core attempt=$attempt event=restart result=starting"
+                    )
 
-                    if (restartAttempts < maxRestartAttempts) {
-                        restartAttempts++
-                        val success = CoreManager.ensureStarted(
-                            this@TriggerService,
-                            CoreLauncher.LaunchMode.AUTO
+                    val success = CoreManager.ensureStarted(
+                        this@TriggerService,
+                        CoreLauncher.LaunchMode.AUTO
+                    )
+
+                    if (success) {
+                        DebugLogger.i(
+                            TAG,
+                            "keepalive mechanism=app->core attempt=$attempt event=restart result=success"
                         )
-
-                        if (success) {
-                            DebugLogger.i(TAG, "Core Watcher: Successfully restarted Core ($restartAttempts/$maxRestartAttempts)")
-                            restartAttempts = 0 // 重置计数器
-                        } else {
-                            DebugLogger.e(TAG, "Core Watcher: Failed to restart Core ($restartAttempts/$maxRestartAttempts)")
-                            disableWorkflowsMissingCorePermissions()
+                        consecutiveFailures = 0
+                        slowRetryLogged = false
+                        if (coreWasUnavailable) {
+                            recoverCoreDependentWorkflows()
+                            coreWasUnavailable = false
                         }
                     } else {
-                        DebugLogger.e(TAG, "Core Watcher: Max restart attempts reached, giving up")
+                        DebugLogger.e(
+                            TAG,
+                            "keepalive mechanism=app->core attempt=$attempt event=restart result=failure"
+                        )
                         disableWorkflowsMissingCorePermissions()
-                        break
+                        coreWasUnavailable = true
+                        consecutiveFailures++
+                        if (!slowRetryLogged && consecutiveFailures >= KeepAliveRetryPolicy.FAST_RETRY_ATTEMPTS) {
+                            slowRetryLogged = true
+                            DebugLogger.w(
+                                TAG,
+                                "keepalive mechanism=app->core event=backoff result=slow " +
+                                    "nextDelayMs=${KeepAliveRetryPolicy.SLOW_RETRY_INTERVAL_MS}"
+                            )
+                        }
                     }
                 } else {
                     // Core 存活，重置计数器
-                    restartAttempts = 0
+                    consecutiveFailures = 0
+                    slowRetryLogged = false
+                    if (coreWasUnavailable) {
+                        DebugLogger.i(
+                            TAG,
+                            "keepalive mechanism=app->core event=recovered result=success"
+                        )
+                        recoverCoreDependentWorkflows()
+                        coreWasUnavailable = false
+                    }
                 }
             }
+        }
+    }
+
+    /**
+     * Core 恢复后，把此前因缺少 Core 权限而暂停的工作流重新启用并装载触发器。
+     */
+    private fun recoverCoreDependentWorkflows() {
+        val recoveredCount = WorkflowPermissionRecovery.recoverEligibleWorkflows(this)
+        if (recoveredCount > 0) {
+            DebugLogger.i(TAG, "Core 已恢复，重新启用 $recoveredCount 个依赖 Core 的工作流。")
+            reloadAllHandlers()
         }
     }
 

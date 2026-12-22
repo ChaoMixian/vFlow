@@ -9,6 +9,7 @@ import com.chaomixian.vflow.server.common.Config
 import com.chaomixian.vflow.server.common.utils.SystemUtils
 import com.chaomixian.vflow.server.worker.RootWorker
 import com.chaomixian.vflow.server.worker.ShellWorker
+import com.chaomixian.vflow.keepalive.KeepAliveRetryPolicy
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -530,15 +531,20 @@ object VFlowCore {
         }
 
         println(">>> App Watcher: Starting to monitor app package: $packageName <<<")
+        println(
+            ">>> App Watcher: keepalive mechanism=core->app " +
+                "fastAttempts=${KeepAliveRetryPolicy.FAST_RETRY_ATTEMPTS} " +
+                "fastIntervalMs=${KeepAliveRetryPolicy.FAST_RETRY_INTERVAL_MS} " +
+                "slowIntervalMs=${KeepAliveRetryPolicy.SLOW_RETRY_INTERVAL_MS} <<<"
+        )
 
         appWatcherJob = Thread {
-            var restartAttempts = 0
-            val maxRestartAttempts = 10
-            val checkInterval = 30_000L // 30秒检查一次
+            var consecutiveFailures = 0
+            var slowRetryLogged = false
 
             while (isRunning && !Thread.currentThread().isInterrupted) {
                 try {
-                    Thread.sleep(checkInterval)
+                    Thread.sleep(KeepAliveRetryPolicy.nextDelay(consecutiveFailures))
                 } catch (e: InterruptedException) {
                     break
                 }
@@ -547,23 +553,28 @@ object VFlowCore {
                 val isAppAlive = isAppProcessAlive(packageName)
 
                 if (!isAppAlive) {
-                    println("⚠️ App Watcher: App process not found, attempting to restart...")
-
-                    if (restartAttempts < maxRestartAttempts) {
-                        restartAttempts++
-                        val success = restartApp(packageName)
-                        if (success) {
-                            println("✅ App Watcher: Successfully restarted App service ($restartAttempts/$maxRestartAttempts)")
-                        } else {
-                            println("❌ App Watcher: Failed to restart App service ($restartAttempts/$maxRestartAttempts)")
-                        }
+                    val attempt = consecutiveFailures + 1
+                    println(">>> App Watcher: keepalive mechanism=core->app attempt=$attempt event=restart result=starting <<<")
+                    val success = restartApp(packageName)
+                    if (success) {
+                        println("✅ App Watcher: keepalive mechanism=core->app attempt=$attempt event=restart result=success")
+                        consecutiveFailures = 0
+                        slowRetryLogged = false
                     } else {
-                        println("⚠️ App Watcher: Max restart attempts reached, giving up")
-                        break
+                        consecutiveFailures++
+                        println("❌ App Watcher: keepalive mechanism=core->app attempt=$attempt event=restart result=failure")
+                        if (!slowRetryLogged && consecutiveFailures >= KeepAliveRetryPolicy.FAST_RETRY_ATTEMPTS) {
+                            slowRetryLogged = true
+                            println(
+                                ">>> App Watcher: keepalive mechanism=core->app event=backoff result=slow " +
+                                    "nextDelayMs=${KeepAliveRetryPolicy.SLOW_RETRY_INTERVAL_MS} <<<"
+                            )
+                        }
                     }
                 } else {
                     // App 存活，重置计数器
-                    restartAttempts = 0
+                    consecutiveFailures = 0
+                    slowRetryLogged = false
                 }
             }
         }.apply { start() }
@@ -600,9 +611,10 @@ object VFlowCore {
      */
     private fun restartApp(packageName: String): Boolean {
         return try {
-            // 使用 am start-service 命令重启 TriggerService
+            // Android 12+ 会阻止 shell 以普通后台服务方式拉起应用；
+            // TriggerService 本身是前台服务，使用 start-foreground-service 才能通过检查。
             val serviceComponent = "$packageName/${packageName}.services.TriggerService"
-            val command = "am start-service -n $serviceComponent"
+            val command = "am start-foreground-service -n $serviceComponent"
 
             println(">>> App Watcher: Executing: $command <<<")
 
