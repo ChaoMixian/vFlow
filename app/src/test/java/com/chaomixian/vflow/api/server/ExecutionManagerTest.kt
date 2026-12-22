@@ -2,7 +2,9 @@ package com.chaomixian.vflow.api.server
 
 import android.app.Application
 import com.chaomixian.vflow.api.model.ExecutionStatus
+import com.chaomixian.vflow.api.model.LogLevel
 import com.chaomixian.vflow.core.execution.ExecutionState
+import com.chaomixian.vflow.core.logging.ExecutionLogFiles
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.core.workflow.model.Workflow
@@ -25,16 +27,23 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Calendar
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], application = Application::class, manifest = Config.NONE)
 class ExecutionManagerTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
 
     private lateinit var workflows: WorkflowManager
     private lateinit var workflow: Workflow
@@ -121,6 +130,178 @@ class ExecutionManagerTest {
                 assertNull(detail.error)
             }
         }
+    }
+
+    @Test
+    fun `terminal log file projects text lines with pagination`() = runTest {
+        val logs = temp.newFolder("logs")
+        val files = ExecutionLogFiles(logs) { null }
+        val reference = "exec_199_1000.log"
+        File(logs, reference).writeText(
+            """
+            [10:15:00.123] D/WorkflowExecutor: [Demo][#1] -> 执行: 延时
+            [10:15:01.000] W/WorkflowExecutor: 参数较慢
+            [10:15:02.000] E/WorkflowExecutor: 计算失败
+            异常堆栈第一行
+            """.trimIndent()
+        )
+        val startedAt = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 22, 10, 14, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val handle = FakeHandle("workflow-199_logs")
+        val manager = manager(
+            handle = handle,
+            stateFlow = MutableSharedFlow(extraBufferCapacity = 16),
+            testScope = this,
+            logFileResolver = { files.resolve(it) }
+        )
+        manager.executeWorkflow(workflow.id)
+        handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, reference))
+        advanceUntilIdle()
+
+        val all = manager.getExecutionLogs(handle.instanceId)
+
+        assertEquals(4, all.total)
+        assertEquals(4, all.logs.size)
+        assertEquals(
+            listOf(
+                "[Demo][#1] -> 执行: 延时",
+                "参数较慢",
+                "计算失败",
+                "异常堆栈第一行"
+            ),
+            all.logs.map { it.message }
+        )
+        assertEquals(
+            listOf(LogLevel.INFO, LogLevel.WARNING, LogLevel.ERROR, LogLevel.INFO),
+            all.logs.map { it.level }
+        )
+        assertEquals(startedAt + 60_123, all.logs[0].timestamp)
+        assertTrue(all.logs[0].timestamp < all.logs[1].timestamp)
+        assertTrue(all.logs[1].timestamp < all.logs[2].timestamp)
+        assertEquals(null, all.logs[0].stepIndex)
+        assertEquals(null, all.logs[0].moduleId)
+
+        val page = manager.getExecutionLogs(handle.instanceId, limit = 2, offset = 1)
+
+        assertEquals(4, page.total)
+        assertEquals(2, page.limit)
+        assertEquals(1, page.offset)
+        assertEquals(listOf("参数较慢", "计算失败"), page.logs.map { it.message })
+    }
+
+    @Test
+    fun `unknown log levels and step indexes are never filtered out`() = runTest {
+        val logs = temp.newFolder("logs-filtered")
+        val files = ExecutionLogFiles(logs) { null }
+        val reference = "exec_199_filter.log"
+        File(logs, reference).writeText(
+            """
+            [10:15:00.000] D/WorkflowExecutor: info
+            [10:15:01.000] W/WorkflowExecutor: warning
+            [10:15:02.000] E/WorkflowExecutor: error
+            没有级别前缀
+            """.trimIndent()
+        )
+        val handle = FakeHandle("workflow-199_filter")
+        val manager = manager(
+            handle = handle,
+            stateFlow = MutableSharedFlow(extraBufferCapacity = 16),
+            testScope = this,
+            logFileResolver = { files.resolve(it) }
+        )
+        manager.executeWorkflow(workflow.id)
+        handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, reference))
+        advanceUntilIdle()
+
+        val warnings = manager.getExecutionLogs(handle.instanceId, level = LogLevel.WARNING)
+        val stepZero = manager.getExecutionLogs(handle.instanceId, stepIndex = 0)
+
+        assertEquals(listOf("warning", "没有级别前缀"), warnings.logs.map { it.message })
+        assertEquals(4, stepZero.total)
+    }
+
+    @Test
+    fun `missing or unsafe log references project an empty log`() = runTest {
+        val logs = temp.newFolder("logs-missing")
+        val files = ExecutionLogFiles(logs) { null }
+        val references = listOf(
+            null,
+            "exec_199_missing.log",
+            "internal/exec_199/../../private.log"
+        )
+
+        references.forEachIndexed { index, reference ->
+            val handle = FakeHandle("workflow-199_missing_$index")
+            val manager = manager(
+                handle = handle,
+                stateFlow = MutableSharedFlow(extraBufferCapacity = 16),
+                testScope = this,
+                logFileResolver = { files.resolve(it) }
+            )
+            manager.executeWorkflow(workflow.id)
+            handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, reference))
+            advanceUntilIdle()
+
+            val result = manager.getExecutionLogs(handle.instanceId)
+
+            assertEquals(0, result.total)
+            assertTrue(result.logs.isEmpty())
+        }
+    }
+
+    @Test
+    fun `failure error message maps to execution detail and keeps step index`() = runTest {
+        val handle = FakeHandle("workflow-199_failure")
+        val manager = manager(
+            handle = handle,
+            stateFlow = MutableSharedFlow(extraBufferCapacity = 16),
+            testScope = this
+        )
+        manager.executeWorkflow(workflow.id)
+
+        handle.finish(
+            ExecutionState.Failure(
+                workflowId = workflow.id,
+                executionInstanceId = handle.instanceId,
+                stepIndex = 1,
+                logFile = null,
+                errorMessage = "数学表达式无效"
+            )
+        )
+        advanceUntilIdle()
+
+        val detail = manager.getExecutionDetail(handle.instanceId)!!
+
+        assertEquals(ExecutionStatus.FAILED, detail.status)
+        assertEquals("数学表达式无效", detail.error?.message)
+        assertEquals(1, detail.error?.stepIndex)
+        assertEquals(1, detail.currentStepIndex)
+        assertEquals("step-1", detail.currentStep?.id)
+    }
+
+    @Test
+    fun `current step is null when the step index is out of range`() = runTest {
+        val handle = FakeHandle("workflow-199_bounds")
+        val stateFlow = MutableSharedFlow<ExecutionState>(extraBufferCapacity = 16)
+        val manager = manager(handle, stateFlow, this)
+        manager.executeWorkflow(workflow.id)
+
+        stateFlow.emit(ExecutionState.Running(workflow.id, handle.instanceId, stepIndex = 99))
+        advanceUntilIdle()
+
+        val running = manager.getExecutionDetail(handle.instanceId)!!
+        assertEquals(99, running.currentStepIndex)
+        assertNull(running.currentStep)
+
+        handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, null))
+        advanceUntilIdle()
+
+        val completed = manager.getExecutionDetail(handle.instanceId)!!
+        assertEquals(ExecutionStatus.COMPLETED, completed.status)
+        assertEquals(99, completed.currentStepIndex)
+        assertNull(completed.currentStep)
     }
 
     @Test
@@ -264,7 +445,10 @@ class ExecutionManagerTest {
     private fun manager(
         handle: FakeHandle,
         stateFlow: MutableSharedFlow<ExecutionState>,
-        testScope: TestScope
+        testScope: TestScope,
+        logFileResolver: (String) -> File? = {
+            ExecutionLogFiles(temp.root) { null }.resolve(it)
+        }
     ): ExecutionManager {
         val managerScope = CoroutineScope(
             SupervisorJob() + UnconfinedTestDispatcher(testScope.testScheduler)
@@ -274,7 +458,8 @@ class ExecutionManagerTest {
             launcher = ExecutionLauncher { handle },
             stateFlow = stateFlow,
             scope = managerScope,
-            stopTimeoutMillis = 50
+            stopTimeoutMillis = 50,
+            logFileResolver = logFileResolver
         )
     }
 

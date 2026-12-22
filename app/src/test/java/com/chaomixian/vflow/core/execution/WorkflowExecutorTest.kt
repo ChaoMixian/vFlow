@@ -276,6 +276,7 @@ class WorkflowExecutorTest {
         assertTrue(terminal is ExecutionState.Failure)
         terminal as ExecutionState.Failure
         assertEquals(1, terminal.stepIndex)
+        assertEquals("step exploded", terminal.errorMessage)
         assertEquals("失败: step exploded", notificationText())
         assertFalse(executor.isRunning(workflow.id))
     }

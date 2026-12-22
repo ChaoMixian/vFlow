@@ -148,6 +148,17 @@ object LogManager {
         if (reference == null) return ""
         return try {
             val file = executionLogFiles(applicationContext).resolve(reference) ?: return ""
+            readLogTail(file)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * 读取已解析日志文件的尾部；缺失或读取失败时返回空串。
+     */
+    internal fun readLogTail(file: File): String {
+        return try {
             val tail = file.readLogTail()
             if (tail.truncated) "……（内容过长，仅显示末尾部分）\n${tail.text}" else tail.text
         } catch (e: Exception) {
