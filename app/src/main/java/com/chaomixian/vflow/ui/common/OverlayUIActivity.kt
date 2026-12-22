@@ -124,6 +124,13 @@ class OverlayUIActivity : AppCompatActivity() {
         handleIntent()
     }
 
+    override fun onResume() {
+        super.onResume()
+        ExecutionUIService.markOverlayVisible(
+            intent.getLongExtra(ExecutionUIService.EXTRA_UI_LAUNCH_TOKEN, -1L)
+        )
+    }
+
     private fun configureWindowForLockScreen() {
         val allowShowOnLockScreen = OverlayUiPreferences.isShowOnLockScreenAllowed(this)
         setShowWhenLocked(allowShowOnLockScreen)

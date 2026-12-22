@@ -25,6 +25,7 @@
 | 事项 | Issue / PR | commit | 结果 |
 |------|------------|--------|------|
 | 保活恢复：开机权限守护与持续重试 | [#208](https://github.com/Chaomixian/vFlow/issues/208) / [#209](https://github.com/Chaomixian/vFlow/issues/209) | - | 保活审计 #208 确认国产 ROM 冻结后台的三处缺口；本批仅做增量恢复：开机/升级补齐权限守护与 Core 启动异常捕获，App→Core 与 Core→App watcher 改为前 10 次 30s、之后 5min 永不放弃，Core 恢复后重新启用暂停的工作流；Core→App 改用 `am start-foreground-service`；不新增 JobScheduler/WorkManager，不改变 `mutualKeepAliveEnabled` 语义；单测与 vflow36 证据见 [progress 批次 11](progress.md) |
+| 后台交互 UI 启动验证与通知回退 | [#208](https://github.com/Chaomixian/vFlow/issues/208) / [#214](https://github.com/Chaomixian/vFlow/issues/214) / [#216](https://github.com/Chaomixian/vFlow/pull/216) | - | 保活审计 #208 P0-4：直接启动后等待 `OverlayUIActivity.onResume` 写入的 token 可见标记最多 1.8 秒；超时/异常依次 Shizuku、通知；回退前重探、通知按 token 去重；新增纯 JVM `UiLaunchCoordinator` / `LaunchFallbackPolicy` 与 7 项测试；`TZ=UTC` 下 841 项单测全绿；`assembleDebug` 通过；`emulator-5554` 前台/后台各只出现一次 UI 且 `completed`，crash buffer 空；OEM 后台弹出静默拦截未能复现，通知兜底待真机补验 |
 
 ## 候选
 

@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.logging.DebugLogger
@@ -20,8 +21,11 @@ import com.chaomixian.vflow.core.workflow.model.Workflow
 import com.chaomixian.vflow.ui.common.OverlayUIActivity
 import com.google.gson.Gson
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import java.io.Serializable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 执行时UI服务。
@@ -39,7 +43,37 @@ class ExecutionUIService(private val context: Context) {
         private const val INTERACTIVE_CHANNEL_ID = "vflow_interactive_notifications"
         private const val INTERACTIVE_CHANNEL_NAME = "交互式请求"
         private const val QUICK_VIEW_TEXT_LIMIT = 50_000
+        internal const val EXTRA_UI_LAUNCH_TOKEN = "ui_launch_token"
         private val notificationIdCounter = AtomicInteger(1000)
+        private val launchTokenCounter = AtomicLong(1)
+        private val visibleLaunchToken = AtomicLong(0)
+        private val pendingNotificationIds = ConcurrentHashMap<Long, Int>()
+
+        @Volatile
+        private var notificationContext: Context? = null
+
+        internal fun nextLaunchToken(): Long = launchTokenCounter.getAndIncrement()
+
+        /**
+         * 目标 UI 在 onResume 时写入进程内可见标记；带 token 的探测只认本次启动。
+         */
+        internal fun markOverlayVisible(token: Long) {
+            if (token <= 0L) return
+            visibleLaunchToken.set(token)
+            pendingNotificationIds.remove(token)?.let { notificationId ->
+                notificationContext?.let { appContext ->
+                    runCatching {
+                        val manager =
+                            appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        manager.cancel(notificationId)
+                    }
+                }
+            }
+        }
+
+        internal fun isOverlayVisible(token: Long): Boolean {
+            return token > 0L && visibleLaunchToken.get() == token
+        }
 
         internal fun limitQuickViewContentForIntent(
             content: String,
@@ -56,6 +90,10 @@ class ExecutionUIService(private val context: Context) {
     }
 
     private val gson = Gson()
+
+    init {
+        notificationContext = context.applicationContext
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,48 +116,57 @@ class ExecutionUIService(private val context: Context) {
         val deferred = CompletableDeferred<Any?>()
         inputCompletable = deferred
 
-        // --- 尝试 1: 直接启动 (最适合前台场景) ---
-        try {
-            DebugLogger.d(TAG, "尝试 1: 直接调用 startActivity...")
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            // 注意：如果应用在后台，这一步可能会“静默失败”，即不抛出异常但Activity也无法启动。
-            // 这是一个Android系统限制，我们通过后续步骤来弥补。但如果调用来自前台，这将直接成功。
-            return deferred
-        } catch (e: Exception) {
-            // 如果抛出异常，明确表示我们无法直接启动（例如，在某些Android版本上的后台限制）。
-            DebugLogger.w(TAG, "尝试 1: 直接启动失败，抛出异常。回退到后台启动策略。")
-        }
+        val token = nextLaunchToken()
+        intent.putExtra(EXTRA_UI_LAUNCH_TOKEN, token)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        // --- 后台启动策略 (仅当直接启动失败时执行) ---
-
-        // --- 尝试 2: 使用 Shizuku 强制启动 ---
-        if (ShellManager.isShizukuActive(context)) {
-            DebugLogger.d(TAG, "尝试 2: 使用 Shizuku...")
-            try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK) // 添加CLEAR_TASK以确保行为一致
-                val command = buildAmStartCommand(intent)
-                DebugLogger.d(TAG, "正在通过 Shizuku 执行: $command")
-                val result = ShellManager.execShellCommand(context, command, ShellManager.ShellMode.AUTO)
-
-                if (!result.startsWith("Error:") && !result.contains("Exception")) {
-                    DebugLogger.d(TAG, "尝试 2: Shizuku 启动成功。")
-                    return deferred
-                } else {
-                    DebugLogger.w(TAG, "尝试 2: Shizuku 命令执行失败: $result。回退到通知。")
-                }
-            } catch (e: Exception) {
-                DebugLogger.e(TAG, "尝试 2: Shizuku 执行时抛出异常。回退到通知。", e)
-            }
-        } else {
-            DebugLogger.d(TAG, "尝试 2: Shizuku 未激活，跳过。")
-        }
-
-        // --- 尝试 3: 回退到发送高优先级通知 ---
-        DebugLogger.d(TAG, "尝试 3: 回退到发送通知。")
-        postNotification(intent, title, content)
-
+        val coordinator = UiLaunchCoordinator(
+            visibleProbe = ::isOverlayVisible,
+            nowMs = { SystemClock.elapsedRealtime() },
+            sleepMs = { delay(it) },
+            log = { event -> DebugLogger.d(TAG, event) }
+        )
+        val outcome = coordinator.launch(
+            token = token,
+            directStart = { context.startActivity(intent) },
+            shizukuStart = { startWithShizuku(intent) },
+            postNotification = { postNotification(intent, title, content, token) }
+        )
+        DebugLogger.d(
+            TAG,
+            "launch decision=${outcome.decision} directFailed=${outcome.directStartFailed} " +
+                "shizukuAttempted=${outcome.shizukuAttempted} " +
+                "shizukuSucceeded=${outcome.shizukuSucceeded} notified=${outcome.notificationPosted}"
+        )
         return deferred
+    }
+
+    private suspend fun startWithShizuku(intent: Intent): Boolean {
+        if (!ShellManager.isShizukuActive(context)) {
+            DebugLogger.d(TAG, "attempt=shizuku skipped=inactive")
+            return false
+        }
+
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            val command = buildAmStartCommand(intent)
+            DebugLogger.d(
+                TAG,
+                "attempt=shizuku component=${intent.component?.flattenToShortString()} " +
+                    "flags=${intent.flags} extraCount=${intent.extras?.size() ?: 0}"
+            )
+            val result = ShellManager.execShellCommand(context, command, ShellManager.ShellMode.AUTO)
+            val succeeded = !result.startsWith("Error:") && !result.contains("Exception")
+            if (succeeded) {
+                DebugLogger.d(TAG, "attempt=shizuku result=success")
+            } else {
+                DebugLogger.w(TAG, "attempt=shizuku result=failure outputLength=${result.length}")
+            }
+            succeeded
+        } catch (e: Exception) {
+            DebugLogger.e(TAG, "attempt=shizuku result=exception error=${e.javaClass.simpleName}")
+            false
+        }
     }
 
     /**
@@ -160,7 +207,15 @@ class ExecutionUIService(private val context: Context) {
         return commandBuilder.toString()
     }
 
-    private fun postNotification(intent: Intent, title: String, content: String) {
+    private fun postNotification(intent: Intent, title: String, content: String, token: Long) {
+        if (isOverlayVisible(token)) {
+            DebugLogger.d(TAG, "fallback=notification cancelled visible=true")
+            return
+        }
+        if (pendingNotificationIds.containsKey(token)) {
+            DebugLogger.d(TAG, "fallback=notification skipped duplicate=true")
+            return
+        }
         val notificationId = notificationIdCounter.getAndIncrement()
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -182,8 +237,13 @@ class ExecutionUIService(private val context: Context) {
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        pendingNotificationIds[token] = notificationId
         manager.notify(notificationId, notification)
-        DebugLogger.d(TAG, "已发送交互式通知 (ID: $notificationId)。")
+        if (isOverlayVisible(token)) {
+            pendingNotificationIds.remove(token, notificationId)
+            manager.cancel(notificationId)
+        }
+        DebugLogger.d(TAG, "fallback=notification posted id=$notificationId")
     }
 
     suspend fun requestInput(type: String, title: String): Any? {
