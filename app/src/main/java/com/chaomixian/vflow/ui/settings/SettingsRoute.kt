@@ -36,7 +36,7 @@ import com.chaomixian.vflow.services.ShellManager
 import com.chaomixian.vflow.services.TriggerService
 import com.chaomixian.vflow.services.UiInspectorService
 import com.chaomixian.vflow.ui.changelog.ChangelogActivity
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.main.MainActivity
 import com.chaomixian.vflow.ui.viewmodel.SettingsViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder

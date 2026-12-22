@@ -1,4 +1,4 @@
-package com.chaomixian.vflow.ui.common
+package com.chaomixian.vflow.data.settings
 
 import android.content.Context
 import android.content.res.Configuration

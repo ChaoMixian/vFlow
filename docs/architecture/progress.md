@@ -15,6 +15,7 @@
 | 4a. 模块/触发器 ID 常量与重复检测（第一批） | [#177](https://github.com/Chaomixian/vFlow/issues/177) | [#178](https://github.com/Chaomixian/vFlow/pull/178) | [`d9912ab5`](https://github.com/Chaomixian/vFlow/commit/d9912ab5) | `./gradlew :app:testDebugUnitTest` 757 项、0 失败（仓库外副本）；新增 4 项测试与源码级 ID 唯一性/常量字面量门禁；`git diff --check` 干净 | 进行中 |
 | 4b. ExecutionLogger 进程级幂等与顺序消费 | [#179](https://github.com/Chaomixian/vFlow/issues/179) | 本 PR（Closes #179） | 待合并 | `./gradlew :app:testDebugUnitTest` 761 项、0 失败（仓库外副本）；新增 4 项测试覆盖重复初始化、stop/重启、顺序消费与不去重；`git diff --check` 干净 | 进行中 |
 | 4c. 共享 ShellProcessRunner | [#181](https://github.com/Chaomixian/vFlow/issues/181) | 本 PR（Closes #181） | 本分支 | `./gradlew :shell:test` 11 项、0 失败；`./gradlew :app:testDebugUnitTest` 755 项、0 失败；跨模块合计 766 项；`:app:assembleDebug` 通过；`vFlowCore.dex` 含 `com/chaomixian/vflow/shell/ShellProcessRunner`；`git diff --check` 干净 | 进行中 |
+| 4d. 外观/Overlay 偏好迁出 UI 层 | [#183](https://github.com/Chaomixian/vFlow/issues/183) | 本 PR（Closes #183） | 本分支 | `./gradlew :app:testDebugUnitTest` 762 项、0 失败（仓库外副本）；新增 7 项测试（UI 归属门禁 2、`clampAppScale` 边界 3、Overlay 默认值/写入读取 2）；`:app:assembleDebug` 通过；`git diff --check` 干净 | 进行中 |
 | 5. CoreManager 生命周期收敛 | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 6. App-Core Protocol | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 

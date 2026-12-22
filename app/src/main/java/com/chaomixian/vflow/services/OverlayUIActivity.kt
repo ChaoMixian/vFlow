@@ -44,8 +44,8 @@ import com.chaomixian.vflow.core.workflow.module.system.SpeechToTextModule
 import com.chaomixian.vflow.speech.SherpaNcnnModelManager
 import com.chaomixian.vflow.speech.SherpaNcnnStreamingRecognizer
 import com.chaomixian.vflow.services.ExecutionUIService
-import com.chaomixian.vflow.ui.common.AppearanceManager
-import com.chaomixian.vflow.ui.common.OverlayUiPreferences
+import com.chaomixian.vflow.data.settings.AppearanceManager
+import com.chaomixian.vflow.data.settings.OverlayUiPreferences
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText

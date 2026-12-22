@@ -14,8 +14,8 @@ import com.chaomixian.vflow.data.settings.ShellPreferenceMode
 import com.chaomixian.vflow.data.update.UpdateChecker
 import com.chaomixian.vflow.data.update.UpdateInfo
 import com.chaomixian.vflow.services.ShellManager
-import com.chaomixian.vflow.ui.common.AppearanceManager
-import com.chaomixian.vflow.ui.common.OverlayUiPreferences
+import com.chaomixian.vflow.data.settings.AppearanceManager
+import com.chaomixian.vflow.data.settings.OverlayUiPreferences
 import com.chaomixian.vflow.ui.common.ThemeUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

@@ -16,7 +16,7 @@ import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.core.workflow.WorkflowPermissionRecovery
 import com.chaomixian.vflow.permissions.PermissionManager
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.settings.PermissionGuardianActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

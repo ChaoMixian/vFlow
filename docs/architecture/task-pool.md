@@ -14,6 +14,7 @@
 |------|------------|------|
 | 架构治理文档底座 | [#173](https://github.com/Chaomixian/vFlow/issues/173) / 本 PR | 架构 README、进度、ADR-0001、任务池 |
 | 共享 Shell 执行权威 | [#181](https://github.com/Chaomixian/vFlow/issues/181) / 本 PR | 新增纯 JVM `:shell`；App/Core 统一使用 `ShellProcessRunner`；删除 App/Core 重复执行逻辑；保留 App 结果与命令监督适配 |
+| UI 偏好对象迁出 UI 层 | [#183](https://github.com/Chaomixian/vFlow/issues/183) / 本 PR | `AppearanceManager`、`OverlayUiPreferences` 从 `ui.common` 迁至 `data.settings`；services 不再 import `ui.common` 偏好对象；新增静态门禁。本批只迁移两个偏好对象，未处理 `OverlayUIActivity`、`MainActivity`、`SettingsViewModel` |
 
 ## 候选
 
@@ -26,6 +27,7 @@
 | CoreManager 生命周期收敛 | `CoreManager` 成为唯一生命周期权威；统一启动、停止、健康检查和重启 | 删除多入口启动、重复健康监控和双向保活分支 | 双向保活是否保留；Core TCP/Unix 绑定策略 |
 | App-Core Protocol | 统一端点、请求/响应 schema、错误模型和认证边界 | 删除分散的 target/method 字面量和重复解析 | Core 绑定与认证方案；Execution API 契约；日志隐私 |
 | 日志与生命周期 | ExecutionLogger 幂等与顺序消费已完成（[#179](https://github.com/Chaomixian/vFlow/issues/179)）：进程级单例、重复初始化幂等、`collect` 顺序消费；LogManager 存储重构未做 | 已删除服务向 ExecutionLogger 传递协程作用域的旧入口；LogManager 的 SharedPreferences 存储与 50 条上限待后续重构 | 日志保留与隐私策略；LogManager 是否迁移到文件或 DB |
+| UI 组件依赖方向收敛 | 偏好对象已迁出 UI 层（[#183](https://github.com/Chaomixian/vFlow/issues/183)）；后续把真正无 UI 职责的组件继续下沉到 data/core | 本批未移动 `OverlayUIActivity`、`MainActivity`、`SettingsViewModel`、`ThemeUtils` 等 UI 组件 | UI 组件与状态管理的最终边界；是否引入 presentation 层 |
 
 ### 候选取证入口
 

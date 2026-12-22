@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import com.chaomixian.vflow.api.ApiService
 import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.core.workflow.WorkflowManager
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.common.VFlowTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 

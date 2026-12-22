@@ -31,7 +31,7 @@ import com.chaomixian.vflow.services.PermissionGuardianService
 import com.chaomixian.vflow.services.ShellManager
 import com.chaomixian.vflow.services.TriggerService
 import com.chaomixian.vflow.services.VoiceTriggerService
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.common.BaseActivity
 import com.chaomixian.vflow.ui.onboarding.ConsentUpdateActivity
 import com.chaomixian.vflow.ui.onboarding.OnboardingActivity

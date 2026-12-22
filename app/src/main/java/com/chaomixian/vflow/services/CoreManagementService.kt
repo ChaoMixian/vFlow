@@ -13,7 +13,7 @@ import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.data.settings.CoreLaunchMode
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import kotlinx.coroutines.*
 
 /**

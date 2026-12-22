@@ -31,7 +31,7 @@ import com.chaomixian.vflow.extension.ExternalModuleManager
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.speech.voice.VoiceTriggerConfig
 import com.chaomixian.vflow.speech.voice.VoiceTriggerModelManager
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.main.MainActivity
 
 class VoiceTriggerService : Service() {
