@@ -106,8 +106,7 @@ class SystemHandler(
         val executionStats = deps.executionManager.getStats()
 
         // 计算存储使用情况
-        val prefs = deps.context.getSharedPreferences("vflow_workflows", android.content.Context.MODE_PRIVATE)
-        val storageUsed = prefs.getString("workflow_list", null)?.toByteArray()?.size ?: 0
+        val storageUsed = deps.workflowManager.storageUsedBytes()
         val storageTotal = 100 * 1024 * 1024 // 100MB 限制
 
         // 获取热门工作流
@@ -132,11 +131,11 @@ class SystemHandler(
             } else 0.0,
             averageExecutionTime = 0, // TODO: 计算平均执行时间
             storageUsage = StorageUsage(
-                usedBytes = storageUsed.toLong(),
+                usedBytes = storageUsed,
                 totalBytes = storageTotal.toLong(),
                 used = "${storageUsed / 1024}KB",
                 total = "100MB",
-                percentage = (storageUsed * 100 / storageTotal)
+                percentage = (storageUsed * 100 / storageTotal).toInt()
             ),
             memoryUsage = StorageUsage(
                 usedBytes = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()),

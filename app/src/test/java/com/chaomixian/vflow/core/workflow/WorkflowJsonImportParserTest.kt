@@ -208,4 +208,35 @@ class WorkflowJsonImportParserTest {
         assertEquals(121.4737, (parameters["longitude"] as Number).toDouble(), 0.000001)
         assertEquals(750.0, (parameters["radius"] as Number).toDouble(), 0.000001)
     }
+
+    @Test
+    fun `import and persisted decoding use the same workflow normalization`() {
+        val record = """
+            {
+              "id": "shared",
+              "name": "Shared",
+              "triggers": [
+                {
+                  "moduleId": "vflow.trigger.manual",
+                  "parameters": {},
+                  "id": "trigger-1"
+                }
+              ],
+              "steps": [
+                {
+                  "moduleId": "vflow.action.log",
+                  "parameters": {},
+                  "id": "step-1"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val imported = parser.parse("[$record]").workflows.single()
+        val persisted = WorkflowJsonCodec().decodeStoredList("[$record]").workflows.single()
+
+        assertEquals(imported.id, persisted.id)
+        assertEquals(imported.triggers, persisted.triggers)
+        assertEquals(imported.steps, persisted.steps)
+    }
 }
