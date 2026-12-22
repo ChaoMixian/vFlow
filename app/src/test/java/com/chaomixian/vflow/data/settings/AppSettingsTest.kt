@@ -150,6 +150,37 @@ class AppSettingsTest {
         assertEquals(true, preferences.raw("forceKeepAliveEnabled"))
     }
 
+    @Test
+    fun `oem survival guided state is scoped by vendor and item`() {
+        settings().apply {
+            setOemSurvivalItemGuided(
+                OemFamily.XIAOMI,
+                OemSurvivalItemType.AUTOSTART,
+                true
+            )
+        }
+
+        val reloaded = settings()
+        assertTrue(
+            reloaded.isOemSurvivalItemGuided(
+                OemFamily.XIAOMI,
+                OemSurvivalItemType.AUTOSTART
+            )
+        )
+        assertFalse(
+            reloaded.isOemSurvivalItemGuided(
+                OemFamily.XIAOMI,
+                OemSurvivalItemType.ASSOCIATED_START
+            )
+        )
+        assertFalse(
+            reloaded.isOemSurvivalItemGuided(
+                OemFamily.COLOR_OS,
+                OemSurvivalItemType.AUTOSTART
+            )
+        )
+    }
+
     private class TestPreferences {
         private val guard = Any()
         private val values = ConcurrentHashMap<String, Any>()

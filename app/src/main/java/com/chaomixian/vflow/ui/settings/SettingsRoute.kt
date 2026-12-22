@@ -270,6 +270,9 @@ fun SettingsRoute(
             onOpenPermissionGuardian = {
                 context.startActivity(Intent(context, PermissionGuardianActivity::class.java))
             },
+            onOpenOemSurvivalGuide = {
+                context.startActivity(Intent(context, OemSurvivalGuideActivity::class.java))
+            },
             onSetLoggingEnabled = { enabled ->
                 settingsViewModel.setLoggingEnabled(context, enabled)
                 context.toast(
