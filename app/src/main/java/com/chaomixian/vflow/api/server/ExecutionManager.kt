@@ -18,8 +18,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -82,7 +80,6 @@ class ExecutionManager(
 
     private val executionScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val executions = ConcurrentHashMap<String, ExecutionProjection>()
-    private val mutex = Mutex()
     @Volatile
     private var closed = false
 
@@ -109,9 +106,13 @@ class ExecutionManager(
     /**
      * 执行工作流。
      *
-     * `async=true` 立即返回 `running` 句柄；`async=false` 是兼容窗口内的行为，
-     * 会等待真实终态后返回，后续阶段将废弃该字段。
+     * 所有请求都会注册执行实例并立即返回 `running` 句柄，不等待终态。
+     * 客户端应轮询 [getExecutionDetail] 对应的 `GET /executions/{id}` 获取终态。
+     *
+     * @param async 已废弃，仅为 JSON 兼容保留；取值不影响行为，始终异步。
+     * @param timeout 已废弃且未使用；执行超时由执行器自身管理。
      */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun executeWorkflow(
         workflowId: String,
         inputVariables: Map<String, VObjectDto>? = null,
@@ -156,12 +157,7 @@ class ExecutionManager(
             applyState(handle.instanceId, terminal)
         }
 
-        if (async) {
-            return projection.toDetail()
-        }
-
-        applyState(handle.instanceId, handle.awaitTerminal())
-        return getExecutionDetail(handle.instanceId) ?: projection.toDetail()
+        return projection.toDetail()
     }
 
     /**
@@ -299,9 +295,7 @@ class ExecutionManager(
             }
             .keys
 
-        mutex.withLock {
-            oldExecutions.forEach { executions.remove(it) }
-        }
+        oldExecutions.forEach { executions.remove(it) }
     }
 
     /**
@@ -399,9 +393,9 @@ class ExecutionManager(
             startedAt = record.startedAt,
             completedAt = record.completedAt,
             duration = record.duration,
-            outputs = emptyMap(), // 阶段 B 不提供实例输出，不伪造
+            outputs = emptyMap(), // 已废弃字段：无可靠实例输出来源，不伪造
             error = error,
-            variables = emptyMap() // 阶段 B 不提供实例变量，不伪造
+            variables = emptyMap() // 已废弃字段：无可靠实例变量来源，不伪造
         )
     }
 
