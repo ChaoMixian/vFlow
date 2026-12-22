@@ -67,12 +67,14 @@ class ExecutionHandler(
         val request = parseRequestBody(session, ExecuteWorkflowRequest::class.java) ?: ExecuteWorkflowRequest()
 
         try {
-            val detail = deps.executionManager.executeWorkflow(
-                workflowId = workflowId,
-                inputVariables = request.inputVariables,
-                async = request.async ?: true,
-                timeout = request.timeout
-            )
+            val detail = runBlocking {
+                deps.executionManager.executeWorkflow(
+                    workflowId = workflowId,
+                    inputVariables = request.inputVariables,
+                    async = request.async ?: true,
+                    timeout = request.timeout
+                )
+            }
 
             return successResponse(ExecutionResponse(
                 executionId = detail.executionId,
@@ -109,15 +111,18 @@ class ExecutionHandler(
             return rateLimitResponse(rateLimitResult)
         }
 
-        val stopped = deps.executionManager.stopExecution(executionId)
+        val stopped = runBlocking {
+            deps.executionManager.stopExecution(executionId)
+        }
         if (!stopped) {
             return errorResponse(5002, "Execution already stopped or not found")
         }
 
+        val detail = deps.executionManager.getExecutionDetail(executionId)
         return successResponse(mapOf(
             "executionId" to executionId,
             "stoppedAt" to System.currentTimeMillis(),
-            "status" to "cancelled"
+            "status" to (detail?.status ?: ExecutionStatus.CANCELLED)
         ))
     }
 
