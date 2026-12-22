@@ -139,7 +139,7 @@ HTTP 路由已经覆盖本 ADR 涉及的全部端点：
 
 ## Implementation record
 
-### 阶段 A（2026-12-22，[#194](https://github.com/Chaomixian/vFlow/issues/194)）
+### 阶段 A（2026-12-22，[#194](https://github.com/Chaomixian/vFlow/issues/194)，PR [#197](https://github.com/Chaomixian/vFlow/pull/197)）
 
 - `ExecutionManager` 新增可注入的 `ExecutionLauncher` / `ExecutionHandle` seam；生产实现包装 `WorkflowExecutor.executeInstance`，测试实现返回可控句柄。
 - `executionId` 直接使用 `ExecutionInstance.instanceId`；记录只保存工作流名称、开始时间、最新状态、终态错误摘要与日志引用，终态由异步 `awaitTerminal()` 投影，`currentStepIndex` 由 `ExecutionStateBus` 的 `Running` 事件更新。

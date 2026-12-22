@@ -117,7 +117,7 @@ Issue #191 已决定：内建继续 fail-fast，外部模块与内建或彼此�
 
 ## 实施记录
 
-### 2026-12-22：阶段 1 完成
+### 2026-12-22：阶段 1 完成（[#196](https://github.com/Chaomixian/vFlow/issues/196)，PR [#198](https://github.com/Chaomixian/vFlow/pull/198)）
 
 - `ModuleRegistry.register` 返回 `RegistrationOutcome`（`REGISTERED`/`DUPLICATE`）。内建初始化期（`isInitializing`）重复仍抛 `IllegalStateException`；运行期重复保留原实例、记录模块 ID 与已有/新来源，不再覆盖。外部模块强制重载通过 `unregisterIfSame` 只释放自己注册的实例，避免把同 ID 的其他来源一起删除。
 - `ExternalModuleManager` 并行发现并读取 provider manifest（单 provider 3000ms bind 超时、异常隔离），汇总后由 `planExternalRegistrations` 纯函数按 `(packageName, className)` 稳定排序并做冲突判定；注册阶段保持串行，仅当 `register` 返回 `REGISTERED` 后才写入 `providerComponents` 和执行实例归属。冲突项跳过并记录 `RejectedModule`（`moduleId`、provider 包名/类名、原因、已有模块来源与已有 provider）。
