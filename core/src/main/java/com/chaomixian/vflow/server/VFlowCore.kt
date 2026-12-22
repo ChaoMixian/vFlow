@@ -24,22 +24,27 @@ import kotlin.system.exitProcess
  * vFlow Core 入口
  */
 object VFlowCore {
-    private enum class MasterTransport {
-        TCP,
-        UNIX
-    }
-
+    @Volatile
     private var isRunning = true
     private val executor = Executors.newCachedThreadPool()
     private val workerProcesses = mutableListOf<Process>()
     private var shellLauncherPath: String? = null
     private var appPackageName: String? = null
     private var appWatcherJob: Thread? = null
-    private var masterTransport: MasterTransport = MasterTransport.TCP
+    private var masterTransport: MasterTransport = MasterTransport.BOTH
     private var unixSocketName: String? = null
 
     @JvmStatic
     fun main(args: Array<String>) {
+        val transportDecision = resolveMasterTransportDecision(args)
+        masterTransport = transportDecision.transport
+        if (transportDecision.explicitValue != null && !transportDecision.recognized) {
+            System.err.println(
+                "⚠️ Unknown --ipc-transport value '${transportDecision.explicitValue}', " +
+                    "falling back to ${masterTransport.name}"
+            )
+        }
+
         var isWorker = false
         var workerType = ""
 
@@ -60,16 +65,6 @@ object VFlowCore {
                 "--app-package" -> {
                     if (i + 1 < args.size) {
                         appPackageName = args[i + 1]
-                        i++
-                    }
-                }
-                "--ipc-transport" -> {
-                    if (i + 1 < args.size) {
-                        masterTransport = if (args[i + 1].equals("unix", ignoreCase = true)) {
-                            MasterTransport.UNIX
-                        } else {
-                            MasterTransport.TCP
-                        }
                         i++
                     }
                 }
@@ -122,10 +117,16 @@ object VFlowCore {
         val isRoot = SystemUtils.isRoot()
         println(">>> vFlow Core MASTER Starting (PID: ${android.os.Process.myPid()}, UID: ${SystemUtils.getMyUid()}) <<<")
         println(">>> Core Version: ${CoreBuildInfo.VERSION_CODE} <<<")
-        if (masterTransport == MasterTransport.UNIX) {
-            println(">>> IPC Transport: UNIX (@${resolveUnixSocketName()}) <<<")
-        } else {
-            println(">>> IPC Transport: TCP (${Config.BIND_ADDRESS}:${Config.PORT_MASTER}) <<<")
+        when (masterTransport) {
+            MasterTransport.TCP ->
+                println(">>> IPC Transport: TCP (${Config.BIND_ADDRESS}:${Config.PORT_MASTER}) <<<")
+            MasterTransport.UNIX ->
+                println(">>> IPC Transport: UNIX (@${resolveUnixSocketName()}) <<<")
+            MasterTransport.BOTH ->
+                println(
+                    ">>> IPC Transport: BOTH (unix:@${resolveUnixSocketName()} + " +
+                        "tcp:${Config.BIND_ADDRESS}:${Config.PORT_MASTER}) <<<"
+                )
         }
 
         Runtime.getRuntime().addShutdownHook(Thread {
@@ -133,10 +134,10 @@ object VFlowCore {
             appWatcherJob?.interrupt()
         })
 
-        if (masterTransport == MasterTransport.UNIX) {
-            runUnixMasterServer(isRoot)
-        } else {
-            runTcpMasterServer(isRoot)
+        when (masterTransport) {
+            MasterTransport.TCP -> runTcpMasterServer(isRoot)
+            MasterTransport.UNIX -> runUnixMasterServer(isRoot)
+            MasterTransport.BOTH -> runBothMasterServer(isRoot)
         }
     }
 
@@ -185,45 +186,108 @@ object VFlowCore {
     }
 
     private fun runTcpMasterServer(isRoot: Boolean) {
-        try {
-            val serverSocket = ServerSocket(Config.PORT_MASTER, 50, InetAddress.getByName(Config.BIND_ADDRESS))
-            serverSocket.reuseAddress = true
-            println("✅ Master listening on ${Config.BIND_ADDRESS}:${Config.PORT_MASTER}")
+        val serverSocket = bindTcpMaster() ?: return
+        println("✅ Master listening on ${Config.BIND_ADDRESS}:${Config.PORT_MASTER}")
 
-            serverSocket.use { server ->
-                spawnWorkers(isRoot, shellLauncherPath)
-                startAppWatcher() // 启动 App 进程监控
-
-                while (isRunning) {
-                    val client = server.accept()
-                    executor.submit { handleMasterTcpClient(client) }
-                }
-            }
-        } catch (e: Exception) {
-            System.err.println("❌ Master Fatal: ${e.message}")
-            exitProcess(1)
+        serverSocket.use { server ->
+            spawnWorkers(isRoot, shellLauncherPath)
+            startAppWatcher() // 启动 App 进程监控
+            acceptTcpClients(server)
         }
     }
 
     private fun runUnixMasterServer(isRoot: Boolean) {
         val socketName = resolveUnixSocketName()
-        try {
-            LocalServerSocket(socketName).use { server ->
-                println("✅ Master listening on unix:@$socketName")
+        val server = bindUnixMaster(socketName) ?: return
+        println("✅ Master listening on unix:@$socketName")
 
-                spawnWorkers(isRoot, shellLauncherPath)
-                startAppWatcher() // 启动 App 进程监控
+        server.use {
+            spawnWorkers(isRoot, shellLauncherPath)
+            startAppWatcher() // 启动 App 进程监控
+            acceptUnixClients(it)
+        }
+    }
 
-                while (isRunning) {
-                    val client = server.accept()
-                    executor.submit { handleMasterLocalClient(client) }
-                }
+    /**
+     * 双监听：先绑定两个入口，任一失败即诊断并以非 0 退出，避免静默只启动一半。
+     * Workers 只启动一次，并在 BOTH 模式下统一使用 Unix。
+     */
+    private fun runBothMasterServer(isRoot: Boolean) {
+        val socketName = resolveUnixSocketName()
+        val unixServer = bindUnixMaster(socketName) ?: return
+        val tcpServer = try {
+            bindTcpMaster() ?: run {
+                unixServer.close()
+                return
             }
         } catch (e: Exception) {
-            System.err.println("❌ Master Fatal (UNIX): ${e.message}")
-            e.printStackTrace()
-            exitProcess(1)
+            unixServer.close()
+            fatal("TCP", e)
         }
+
+        println("✅ Master listening on unix:@$socketName")
+        println("✅ Master listening on ${Config.BIND_ADDRESS}:${Config.PORT_MASTER}")
+
+        spawnWorkers(isRoot, shellLauncherPath)
+        startAppWatcher() // 启动 App 进程监控
+
+        val tcpAcceptThread = Thread({
+            tcpServer.use { acceptTcpClients(it) }
+        }, "VFlowCore-TCP-Accept").apply {
+            isDaemon = true
+            start()
+        }
+
+        unixServer.use { acceptUnixClients(it) }
+        tcpAcceptThread.join(1000)
+    }
+
+    private fun bindTcpMaster(): ServerSocket? {
+        return try {
+            ServerSocket(Config.PORT_MASTER, 50, InetAddress.getByName(Config.BIND_ADDRESS)).apply {
+                reuseAddress = true
+            }
+        } catch (e: Exception) {
+            fatal("TCP", e)
+        }
+    }
+
+    private fun bindUnixMaster(socketName: String): LocalServerSocket? {
+        return try {
+            LocalServerSocket(socketName)
+        } catch (e: Exception) {
+            fatal("UNIX", e)
+        }
+    }
+
+    private fun acceptTcpClients(server: ServerSocket) {
+        while (isRunning) {
+            try {
+                val client = server.accept()
+                executor.submit { handleMasterTcpClient(client) }
+            } catch (e: Exception) {
+                if (!isRunning) return
+                fatal("TCP accept", e)
+            }
+        }
+    }
+
+    private fun acceptUnixClients(server: LocalServerSocket) {
+        while (isRunning) {
+            try {
+                val client = server.accept()
+                executor.submit { handleMasterLocalClient(client) }
+            } catch (e: Exception) {
+                if (!isRunning) return
+                fatal("UNIX accept", e)
+            }
+        }
+    }
+
+    private fun fatal(scope: String, e: Exception): Nothing {
+        System.err.println("❌ Master Fatal ($scope): ${e.message}")
+        e.printStackTrace()
+        exitProcess(1)
     }
 
     private fun handleMasterTcpClient(socket: Socket) {
@@ -282,7 +346,7 @@ object VFlowCore {
     }
 
     private fun buildWorkerTransportArgs(type: Config.WorkerType): List<String> {
-        if (masterTransport != MasterTransport.UNIX) {
+        if (!masterTransport.usesUnixWorker) {
             return emptyList()
         }
         return listOf(
@@ -304,7 +368,7 @@ object VFlowCore {
 
     private fun routeRequestToWorker(workerType: Config.WorkerType, requestStr: String): String {
         return try {
-            if (masterTransport == MasterTransport.UNIX) {
+            if (masterTransport.usesUnixWorker) {
                 val socketName = Config.getWorkerSocketName(workerType, appPackageName)
                 LocalSocket(LocalSocket.SOCKET_STREAM).use { ws ->
                     ws.connect(
@@ -349,7 +413,7 @@ object VFlowCore {
         clientWriter: PrintWriter
     ) {
         try {
-            if (masterTransport == MasterTransport.UNIX) {
+            if (masterTransport.usesUnixWorker) {
                 val socketName = Config.getWorkerSocketName(workerType, appPackageName)
                 LocalSocket(LocalSocket.SOCKET_STREAM).use { workerSocket ->
                     workerSocket.connect(

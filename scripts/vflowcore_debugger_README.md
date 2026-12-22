@@ -3,6 +3,8 @@
 ## 功能特性
 
 - 🔌 **本地连接** - 通过 adb 端口转发连接 vFlowCore 的 loopback 端口（127.0.0.1:19999）
+
+> 默认 transport 为 `both`：Core 同时监听 Unix 抽象 socket 与 loopback TCP。本工具仍使用 TCP 调试；若 Core 以 `--ipc-transport unix` 单独启动，请改为 `both` 或 `tcp`。
 - 🎯 **可视化界面** - tkinter GUI，直观构建和发送请求
 - ⚡ **快捷操作** - 预设常用操作按钮，一键执行
 - 📝 **实时日志** - 显示通信日志和响应
@@ -16,7 +18,7 @@
 在 Android 设备上启动 vFlowCore：
 ```bash
 # 通过 App 界面启动，或使用 adb shell
-adb shell sh -c 'export CLASSPATH="/sdcard/vFlow/temp/vFlowCore.dex"; exec app_process /system/bin com.chaomixian.vflow.server.VFlowCore' &
+adb shell sh -c 'export CLASSPATH="/sdcard/vFlow/temp/vFlowCore.dex"; exec app_process /system/bin com.chaomixian.vflow.server.VFlowCore --ipc-transport both' &
 ```
 
 ### 2. 准备端口转发
@@ -26,7 +28,7 @@ adb shell sh -c 'export CLASSPATH="/sdcard/vFlow/temp/vFlowCore.dex"; exec app_p
 adb forward tcp:19999 tcp:19999
 ```
 
-Master 只监听 `127.0.0.1`，不再接受通过设备 LAN IP 的远程连接。
+Master 的 TCP 入口只监听 `127.0.0.1`，不再接受通过设备 LAN IP 的远程连接。默认 `both` 模式下 TCP 入口仍然存在，所以上面的端口转发可以直接使用。
 
 ### 3. 启动调试工具
 
@@ -45,6 +47,7 @@ chmod +x vflowcore_debugger.py
 - **主机**：
   - 统一使用 `127.0.0.1`，通过 `adb forward` 转发设备端口
 - **端口**：`19999`
+- **传输**：调试工具使用 loopback TCP；App 默认优先 Unix，失败后回退该端口
 
 点击"连接"按钮建立连接。
 

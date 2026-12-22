@@ -10,7 +10,7 @@ vFlow Core 采用 **Master-Worker** 多进程架构，实现权限分离和服�
 graph TB
     Client["📱 App Client<br/>(Python/Java 调试工具)"]
 
-    Master["🔧 VFlowCore<br/>(Master 进程)<br/>端口: 19999<br/>绑定: 127.0.0.1"]
+    Master["🔧 VFlowCore<br/>(Master 进程)<br/>Unix 抽象 socket 默认<br/>+ loopback TCP 19999"]
 
     ShellWorker["⚙️ ShellWorker<br/>端口: 20001<br/>Shell 权限<br/>(uid 2000)"]
     RootWorker["🔧 RootWorker<br/>端口: 20002<br/>Root 权限<br/>(uid 0)"]
@@ -22,7 +22,7 @@ graph TB
     Power["🔋 power<br/>电源管理"]
     Activity["📦 activity<br/>Activity 管理"]
 
-    Client -->|TCP: 19999| Master
+    Client -->|Unix 优先 / TCP 回退| Master
     Master -->|根据路由表转发| ShellWorker
     Master -->|根据路由表转发| RootWorker
 
@@ -49,7 +49,7 @@ graph TB
 
 | 组件 | 说明 | 端口 | 权限 |
 |------|------|------|------|
-| **VFlowCore** | Master 进程，负责请求路由 | 19999 | - |
+| **VFlowCore** | Master 进程，负责请求路由 | Unix 抽象 socket + 19999 | - |
 | **ShellWorker** | Shell 级别的服务封装 | 20001 | Shell (uid 2000) |
 | **RootWorker** | Root 级别的服务封装 | 20002 | Root (uid 0) |
 
@@ -64,9 +64,16 @@ exec app_process /system/bin com.chaomixian.vflow.server.VFlowCore
 ```
 
 **自动启动：**
-- VFlowCore (端口 19999) - Master 进程
+- VFlowCore (Unix 抽象 socket + loopback TCP 19999) - Master 进程
 - ShellWorker (端口 20001) - Shell 级别的操作
 - RootWorker (端口 20002) - Root 级别的操作（如果需要）
+
+### Master 传输默认值
+
+- 无参数启动时 `MasterTransport` 为 `BOTH`：同时监听 Unix 抽象命名空间 `<sanitized-package>_vflow_core` 与 `127.0.0.1:19999`，并只启动一套 Worker（Worker 使用 Unix）。
+- App 默认按 `UNIX → TCP loopback` 连接；只有旧设置 `core_unix_socket_enabled` 显式写入 `false` 时才仅走 TCP。
+- 调试或排查时可显式指定 `--ipc-transport tcp`、`--ipc-transport unix` 或 `--ipc-transport both`；TCP 始终只绑定 `127.0.0.1`。
+- 旧 App 仍可通过 loopback TCP 连接新 Core；LAN 远程连接从阶段 1 起不再支持。
 
 ### 手动启动（调试）
 
@@ -114,7 +121,7 @@ sequenceDiagram
     participant S as ⚙️ ShellWorker
     participant W as 📦 Wrapper
 
-    C->>M: 连接 (19999)
+    C->>M: 连接 (Unix 抽象 socket 优先 / TCP 19999 回退)
     C->>M: 发送 JSON 请求
 
     alt Shell 权限服务
@@ -134,7 +141,7 @@ sequenceDiagram
 
 ### 流程说明
 
-1. **连接建立**：Client 连接到 VFlowCore (端口 19999)
+1. **连接建立**：Client 优先连接 VFlowCore 的 Unix 抽象 socket，不可用时回退 `127.0.0.1:19999`
 2. **请求发送**：Client 发送 JSON 格式的请求
 3. **路由查询**：Master 查询 `Config.ROUTING_TABLE`
 4. **请求转发**：根据 target 转发到对应的 Worker

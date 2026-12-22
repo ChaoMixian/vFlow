@@ -10,6 +10,7 @@ import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.data.settings.CoreLaunchMode
 import com.chaomixian.vflow.permissions.PermissionManager
+import com.chaomixian.vflow.services.core.CoreTransportSelector
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -439,12 +440,13 @@ object CoreLauncher {
     }
 
     private fun buildTransportArgs(context: Context): String {
-        return if (VFlowCoreBridge.isUnixSocketEnabled(context)) {
-            val socketName = VFlowCoreBridge.getUnixSocketName(context)
-            DebugLogger.d(TAG, "使用 UNIX 套接字: @$socketName")
-            "--ipc-transport unix --unix-socket-name \"$socketName\""
-        } else {
+        return if (CoreTransportSelector.isUnixExplicitlyDisabled(context)) {
+            DebugLogger.d(TAG, "UNIX 套接字已被显式禁用，使用 TCP loopback")
             "--ipc-transport tcp"
+        } else {
+            val socketName = CoreTransportSelector.unixSocketName(context)
+            DebugLogger.d(TAG, "使用 UNIX + loopback TCP 双监听: @$socketName")
+            "--ipc-transport both --unix-socket-name \"$socketName\""
         }
     }
 

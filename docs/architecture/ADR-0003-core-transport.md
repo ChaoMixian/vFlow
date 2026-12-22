@@ -131,6 +131,17 @@ App 与 Core 当前使用手写 JSON 协议，没有 Token、握手或传输层�
 - 说明：Android API 36 的 libcore 以 IPv6 dual-stack socket 表示 IPv4 loopback，因此本机 `/proc/net/tcp` 无 `0100007F:4E1F` 字面量，实测落在 `/proc/net/tcp6` 的 `::ffff:127.0.0.1`；绑定仍限定 loopback。该镜像的 toybox `su` 不支持 `-c`，UI 的 Root 启动卡片显示不可用，因此本次经 ADB（adbd root）启动，Core 进程 UID 为 0。
 - 回滚：恢复 `Config.BIND_ADDRESS` 的旧绑定值即可；无数据迁移。
 
+### 阶段 2：Unix 默认、双监听与统一选择器（2026-12-22）
+
+- Issue：[#193](https://github.com/Chaomixian/vFlow/issues/193)；PR：[#212](https://github.com/Chaomixian/vFlow/pull/212)；分支：`kiwi/193-core-transport-stage2`。
+- Core：`MasterTransport` 增加 `BOTH`，`--ipc-transport both` 可识别；无参数默认 `BOTH`。BOTH 先绑定 Unix 抽象 socket 与 `127.0.0.1:19999`，任一绑定或 accept 失败都会打印带范围的诊断并以非 0 退出；绑定成功后 Worker 只启动一次，Worker 传输统一使用 Unix。参数解析抽成纯函数 `resolveMasterTransport(args)` / `resolveMasterTransportDecision(args)`，未知值回退 `BOTH` 并打印诊断。
+- App：新增 `services/core/CoreTransportSelector` 作为唯一权威；默认顺序 `UNIX → TCP loopback`，仅当旧设置 `core_unix_socket_enabled` 在 prefs 中显式存在且为 `false` 时退化为仅 `TCP`。普通请求、Ping/心跳、剪贴板事件流全部通过选择器建立连接，失败只关闭当前尝试，不回写全局开关。`CoreLauncher` 默认传 `--ipc-transport both`，仅在显式禁用 Unix 时传 `--ipc-transport tcp`。
+- UI 过渡语义：旧开关未设置时按启用处理，UI 默认显示开启；Shizuku 启动不再因 Unix 启用而被 UI 阻断，实际连接仍由选择器按 Unix → TCP 回退。阶段 3 再删除该设置和 UI。
+- 测试：`:core:test` 8 项、0 失败，新增 6 项覆盖默认 BOTH、显式 tcp/unix/both、未知值与无关参数；`:app:testDebugUnitTest` 816 项、0 失败，新增 5 项覆盖 `null → [UNIX,TCP]`、`false → [TCP]`、`true → [UNIX,TCP]`、生产代码绕过选择器的静态门禁、`streamClipboardEvents` 无 transport 分支门禁；`:app:assembleDebug` 通过；`:core:buildDex` 生成 `app/src/main/assets/vFlowCore.dex`（该文件被 `app/.gitignore` 忽略，不提交）。
+- 设备证据（vflow36 AVD，`emulator-5556`，API 36，x86_64，adb root）：以 root 启动 `--ipc-transport both` 后，`/proc/net/unix` 含 `@com_chaomixian_vflow_vflow_core`；`ss -ltn` 仅 `[::ffff:127.0.0.1]:19999`；App 日志为 `UNIX 连接建立成功`、`uid=0`；`Hello vFlow` 执行完毕，crash buffer 为空。重启 Core 为 `--ipc-transport tcp` 后 `/proc/net/unix` 无该名称，重启 App 日志为 `UNIX 连接失败: IOException - Connection refused` → `TCP 连接建立成功`，再次执行 `Hello vFlow` 成功，crash buffer 为空。
+- 已知局限：抽象命名空间仍无文件权限或 peer credentials 校验，本机任意进程知道名称即可尝试连接；阶段 2 未实现 ADR 决策 6 的 peer credentials 验收。设备证据仅覆盖模拟器 root 域，OEM SELinux、Shizuku/shell 域、真机 IPv6 行为仍需补测。Android 36 libcore 将 IPv4 loopback 表示为 `::ffff:127.0.0.1`，绑定仍限定 loopback。
+- 回滚：恢复开关驱动的单 transport 选择并删除 `BOTH` 启动分支；TCP 仍只绑定 loopback，不会恢复 LAN 暴露。
+
 ## References
 
 - `core/src/main/java/com/chaomixian/vflow/server/common/Config.kt`
