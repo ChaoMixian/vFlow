@@ -33,10 +33,6 @@ import com.chaomixian.vflow.speech.voice.VoiceTriggerConfig
 import com.chaomixian.vflow.speech.voice.VoiceTriggerModelManager
 import com.chaomixian.vflow.ui.common.AppearanceManager
 import com.chaomixian.vflow.ui.main.MainActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 
 class VoiceTriggerService : Service() {
     companion object {
@@ -128,7 +124,6 @@ class VoiceTriggerService : Service() {
     }
 
     private lateinit var workflowManager: WorkflowManager
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var voiceTriggerHandler: VoiceTriggerHandler? = null
 
     override fun attachBaseContext(newBase: Context) {
@@ -149,7 +144,8 @@ class VoiceTriggerService : Service() {
         ExternalModuleManager.loadModulesAsync(applicationContext)
         ExecutionNotificationManager.initialize(this)
         LogManager.initialize(applicationContext)
-        ExecutionLogger.initialize(this, serviceScope)
+        // ExecutionLogger 是进程级单例，不随本服务销毁；不要在 onDestroy 中调用 stop()。
+        ExecutionLogger.initialize(applicationContext)
 
         if (!startForegroundSafely()) {
             return
@@ -185,7 +181,6 @@ class VoiceTriggerService : Service() {
         running = false
         voiceTriggerHandler?.stop(this)
         voiceTriggerHandler = null
-        serviceScope.cancel()
         super.onDestroy()
     }
 
