@@ -1,0 +1,172 @@
+# vFlow 架构治理
+
+本文是 vFlow 的架构治理入口，用于记录当前权威实现、依赖方向、状态所有权、已知熵源和可执行约束。治理跟踪 Issue：[#171](https://github.com/Chaomixian/vFlow/issues/171)。
+
+- 基线审计提交：[`43cc2990`](https://github.com/Chaomixian/vFlow/commit/43cc2990175f935a63e08cbb709d05d4bbd5210a)
+- 本文核实基准：[`a35bbe3a`](https://github.com/Chaomixian/vFlow/commit/a35bbe3a2c907a5093ed689443459591830bb282)（`origin/master`）
+
+## 文档索引
+
+- [进度与批次](progress.md)：每批 Issue、PR、commit、验证证据和状态。
+- [ADR-0001](ADR-0001-workflow-repository.md)：WorkflowRepository 作为工作流持久化唯一权威。
+- [任务池](task-pool.md)：已完成、进行中、候选和待决策事项。
+
+## 架构地图
+
+| 区域 | 职责 | 关键入口 |
+|------|------|----------|
+| `app/` | Android 应用与组合根；包含 UI、服务、HTTP API、工作流模型、执行器和模块实现 | `MainActivity`、`TriggerService`、`ApiService` |
+| `core/` | 独立 JVM 进程；Master/Worker 权限分层与系统服务封装，构建为 dex 放入 App assets | `core/.../server/VFlowCore.kt` |
+| 模块系统 | 动作/触发/数据等模块契约与实现；模块实例注册和触发器处理器注册分离 | `ActionModule`、`ModuleRegistry`、`TriggerHandlerRegistry` |
+| UI | Compose 与传统 View 界面；调用服务、执行器和领域接口，不拥有持久化权威 | `ui/main`、`ui/workflow_editor`、`ui/settings` |
+| 存储边界 | 工作流定义持久化、文件夹持久化、设置与 API Token 分属不同存储 | `WorkflowRepository`、`FolderManager`、`vFlowPrefs`、`AuthManager` |
+
+### App 内部流向
+
+```text
+UI / Service / HTTP API
+        |
+        v
+领域接口与门面（WorkflowManager、ModuleRegistry、CoreManager）
+        |
+        v
+权威实现（WorkflowRepository、WorkflowJsonCodec、CoreLauncher、WorkflowExecutor）
+        |
+        v
+Android 能力 / SharedPreferences / 文件 / vFlow Core TCP 或 Unix Socket
+```
+
+### Core 边界
+
+`core/` 是 `java-library` + Kotlin JVM 模块，仅 `compileOnly` 依赖 `android.jar`，运行在 `app_process` 中。它不依赖 `app/` 的 UI、服务或工作流代码，App 通过构建任务把 Core dex 放入 `app/src/main/assets/`。
+
+```text
+App (VFlowCoreBridge)
+        |
+        v
+VFlowCore Master (19999 或 Unix socket)
+        |
+        +--> ShellWorker (20001)
+        +--> RootWorker (20002)
+```
+
+## 依赖方向
+
+允许：
+
+- `ui/` -> `services/`、`core/execution/`、`core/workflow/`、`core/module/`
+- `services/` -> 领域门面、权威实现、Android 系统 API
+- `api/` -> 领域门面与 `WorkflowExecutor`
+- `app/` -> `core/` 的协议边界（Socket）；不通过 Gradle 直接依赖
+- `core/` -> Android 框架存根、JDK、`org.json`
+
+禁止：
+
+- UI、Service、HTTP API 直接读写 `vflow_workflows` / `workflow_list`；必须经 `WorkflowRepository` 或 `WorkflowManager`。
+- `core/` 引用 `app/` 的类或 Android 应用组件。
+- 在权威实现之外新增第二套持久化、解析、注册或协议实现。
+- 用新抽象替代旧实现却不迁移调用方、不删除旧实现。
+
+## 状态所有权
+
+| 状态 | 当前所有者 | 说明 |
+|------|------------|------|
+| 工作流定义（持久化） | `WorkflowRepository` | `vflow_workflows` / `workflow_list` 的唯一读写权威；提供缓存、串行写锁和损坏保护 |
+| 工作流门面 | `WorkflowManager` | 兼容 facade；委托 repository，并在保存/删除后通知触发器服务 |
+| 工作流 JSON 契约 | `WorkflowJsonCodec` | 持久化与导入共享的解析、规范化和编码入口 |
+| 文件夹持久化 | `FolderManager` | 拥有 `vflow_folders` / `folder_list`；尚未迁入 repository |
+| 执行运行时状态 | `WorkflowExecutor` | 持有运行实例、`instanceId`、取消句柄、终态和实时日志文件 |
+| 执行事件 | `ExecutionStateBus` | 广播运行、完成、取消、失败状态；不持久化 |
+| HTTP 执行记录 | `ExecutionManager` | API 自有 `executionId`、状态和日志；当前与执行器影子状态并存 |
+| Core 逻辑生命周期 | `CoreManager` | 目标权威；负责状态机、健康检查和自动重启 |
+| Core 进程启动 | `CoreLauncher` | 部署 dex、启动进程、停止进程 |
+| Core 服务入口 | `CoreManagementService` | Intent 外壳；调用 `CoreLauncher` 或 `CoreManager` |
+| 模块实例 | `ModuleRegistry` | 模块 ID -> 实例；内置模块和外部模块共用 |
+| 触发器处理器 | `TriggerHandlerRegistry` | 触发器模块 ID -> Handler 工厂 |
+| HTTP API Token | `AuthManager` | `vflow_api_tokens` 中的 Token 与刷新状态 |
+| Core Socket 会话 | `VFlowCoreBridge` | App 侧连接、心跳、UID/版本缓存 |
+
+### 执行状态现状
+
+`WorkflowExecutor` 是运行实例的权威，但 API 层 `ExecutionManager` 另存一套 `executionId` 记录并简化假设执行成功，且取消只改记录、不取消执行器实例。这是已登记熵源，候选方案见 [任务池](task-pool.md)。
+
+### Core 生命周期现状
+
+`CoreManager` 是设计上的逻辑权威，但启动入口仍包括 `CoreManagementService`、`VFlowCoreBridge.connect()`、`TriggerService` 的 Core Watcher 和 UI 操作；保活还包括 Core 监控 App 进程与 App 监控 Core 进程。治理目标是收敛入口和双向保活，实施前需产品决策。
+
+## 当前权威实现
+
+| 能力 | 权威实现 | 约束 |
+|------|----------|------|
+| 工作流持久化 | `app/src/main/java/com/chaomixian/vflow/core/workflow/WorkflowRepository.kt` | 唯一接触 `vflow_workflows` 的生产代码 |
+| 工作流编码/解码 | `WorkflowJsonCodec.kt` | 存储与导入复用，不保留第二套持久化 JSON 解析 |
+| 工作流门面 | `WorkflowManager.kt` | 只委托与通知，不重新实现存储 |
+| 文件夹持久化 | `FolderManager.kt` | 拥有 `vflow_folders` / `folder_list` |
+| 模块注册 | `ModuleRegistry.kt` | 模块 ID 唯一性目前只告警，重复注册会覆盖 |
+| 触发器处理器注册 | `TriggerHandlerRegistry.kt` | 与模块注册表分开维护 |
+| 执行实例 | `WorkflowExecutor.kt` | `instanceId`、取消、终态、日志文件 |
+| Core 进程 | `CoreLauncher.kt` + `core/.../VFlowCore.kt` | 启动与协议入口 |
+| Core 生命周期 | `CoreManager.kt` | 目标权威，入口尚未完全收敛 |
+| App/Core 协议 | `VFlowCoreBridge.kt` + `core/.../Config.kt` | 手写 target/method 字符串 |
+| HTTP API 认证 | `AuthManager.kt` + `ApiServer.kt` | Token 认证；与 Core Socket 认证是两套边界 |
+
+## 已记录熵源
+
+1. **执行权威分裂**：`WorkflowExecutor`、`ExecutionStateBus`、`ExecutionManager` 各自持有部分执行状态；`instanceId` 与 `executionId` 不统一，取消、终态和日志无法由一个对象回答。
+2. **Core 多入口与双向保活**：`CoreManager`、`CoreLauncher`、`CoreManagementService`、`VFlowCoreBridge`、`TriggerService` 均可触达启动；Core 守护 App，App 守护 Core，缺少单点仲裁。
+3. **双注册表**：`ModuleRegistry` 与 `TriggerHandlerRegistry` 分别手写触发器 ID；重复 ID 只告警并覆盖，外部模块冲突没有 fail-fast。
+4. **手写协议字符串**：`target`、`method`、字段名分散在 App 与 Core；路由表、桥接器和 Wrapper 之间没有共享 schema 或常量。
+5. **TCP 认证边界不可见**：Core Master 默认绑定 `0.0.0.0:19999`，协议为明文 JSON，无 Token/握手认证；App HTTP API 的 Token 认证不保护 Core Socket。
+
+## 可执行治理原则
+
+### 1. Single Source of Truth
+
+- 每类状态只能有一个所有者；其他组件查询或订阅，不复制权威状态。
+- 新状态必须先写清所有者、生命周期、持久化方式和失效策略。
+- 现有反例：`WorkflowRepository` 已拥有工作流定义，`ExecutionManager` 尚与 `WorkflowExecutor` 分裂。
+
+### 2. Canonical Implementation
+
+- 同一能力只保留一个生产实现；调用方必须迁移到该实现。
+- 解析、编码、存储、协议常量不得复制；需要兼容时用适配器，不复制逻辑。
+- 新代码不得新增 `getSharedPreferences("vflow_workflows", ...)`、第二套 `workflow_list` 解析或第二套 target/method 常量。
+
+### 3. Deep Modules
+
+- 对外暴露小接口，把缓存、锁、规范化、损坏诊断和格式兼容藏在实现内部。
+- `WorkflowRepository` 是示例：调用方只看到 `getAllWorkflows` / `saveWorkflow` / `deleteWorkflow`，不感知缓存与串行写锁。
+- 深模块不得把内部存储细节泄漏为公共 API。
+
+### 4. High Cohesion / Low Coupling
+
+- 改变一个能力只应触达其权威实现和明确适配层。
+- UI 不感知存储；执行器不感知 UI；Core 不感知 App 领域模型。
+- 跨边界只传稳定契约，不共享可变全局对象。
+
+### 5. Deletion over Accumulation
+
+- 每批必须完成：定位证据 -> 建立权威 -> 迁移调用方 -> 删除旧实现 -> 独立验证 -> 防回归门禁。
+- 不允许只新增抽象而保留旧路径；旧路径必须删除或有明确期限的兼容适配器。
+- 合并前用 `rg` 和静态门禁证明旧实现不再被生产代码引用。
+
+## 批次准入与完成标准
+
+每个治理批次必须满足：
+
+- 关联父跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) 或具体子 Issue。
+- 写明当前权威与新权威；列出迁移的调用方。
+- 行为、持久化、权限变化必须有测试或设备证据。
+- 有防回归约束：单测、静态门禁或协议检查。
+- 更新 [progress.md](progress.md)；影响架构决策时新增 ADR。
+- 合并前确认旧实现已删除，`rg` 无残留生产引用。
+
+## 静态门禁
+
+`app/src/test/java/com/chaomixian/vflow/core/workflow/WorkflowStorageAccessTest.kt` 扫描 `app/src/main/java` 下的 Kotlin 文件，除 `WorkflowRepository.kt` 外禁止出现字面量 `vflow_workflows`。
+
+已知范围限制：
+
+- 只检查 `app` 生产源码，不检查 `core/`、测试、资源或反射访问。
+- 只匹配 `vflow_workflows`，不匹配 `workflow_list`。
+- 新增同类门禁必须同步扩大检查面，而不是替代本测试。
