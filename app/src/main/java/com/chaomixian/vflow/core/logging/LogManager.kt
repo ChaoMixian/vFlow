@@ -64,7 +64,7 @@ enum class LogMessageKey {
 object LogManager {
     private const val PREFS_NAME = MainActivity.LOG_PREFS_NAME
     private const val LOGS_KEY = "execution_logs"
-    private const val MAX_LOGS = 50 // 最多保存50条日志
+    private const val MAX_LOGS = 20 // 最多保存20次执行的日志
     private const val MAX_LEGACY_TAIL_CHARS = 256 * 1024
 
     // 公开 applicationContext 供其他模块（如动态权限检查）使用

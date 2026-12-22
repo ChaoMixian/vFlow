@@ -84,4 +84,65 @@ class ExecutionLogFilesTest {
         assertNull(files.resolve("/sdcard/vFlow/logs/$fileName"))
         assertNotNull(files.resolve(fileName))
     }
+
+    @Test
+    fun keepsSmallLogsUnchanged() {
+        val files = ExecutionLogFiles(temp.root) { null }
+        val log = checkNotNull(files.open(fileName))
+
+        log.writer.use {
+            log.appendLine("第一行")
+            log.appendLine("second line")
+        }
+
+        assertEquals(listOf("第一行", "second line"), log.file.readLines())
+        assertFalse(log.file.readText().contains(ExecutionLogFiles.TRUNCATION_MARKER))
+    }
+
+    @Test
+    fun capsUtf8BytesAndDropsEveryLineAfterTheMarker() {
+        val files = ExecutionLogFiles(temp.root) { null }
+        val log = checkNotNull(files.open(fileName))
+
+        repeat(6_000) { index ->
+            log.appendLine("日志-$index-" + "中".repeat(100))
+        }
+        val sizeAtTruncation = log.file.length()
+        repeat(1_000) { index ->
+            log.appendLine("after-truncation-$index")
+        }
+        log.writer.close()
+
+        val text = log.file.readText()
+        val markerBytes = ExecutionLogFiles.TRUNCATION_MARKER.toByteArray(Charsets.UTF_8).size
+        assertEquals(sizeAtTruncation, log.file.length())
+        assertTrue(log.file.length() <= ExecutionLogFiles.MAX_LOG_BYTES + markerBytes + 2)
+        assertEquals(1, text.split(ExecutionLogFiles.TRUNCATION_MARKER).size - 1)
+        assertTrue(text.trimEnd().endsWith(ExecutionLogFiles.TRUNCATION_MARKER))
+        assertTrue(text.trimEnd().lines().dropLast(1).last().matches(Regex("日志-\\d+-中{100}")))
+        assertFalse(text.contains("after-truncation-0"))
+        assertFalse(text.contains("after-truncation-999"))
+    }
+
+    @Test
+    fun capsSingleLargePrintUsedByLegacyMigration() {
+        val files = ExecutionLogFiles(temp.root) { null }
+        val log = checkNotNull(files.open(fileName))
+        val detail = buildString {
+            repeat(150_000) { append("legacy line $it\n") }
+        }
+
+        log.writer.use { writer ->
+            writer.print(detail)
+            assertFalse(writer.checkError())
+        }
+
+        val text = log.file.readText()
+        val markerBytes = ExecutionLogFiles.TRUNCATION_MARKER.toByteArray(Charsets.UTF_8).size
+        assertTrue(log.file.length() <= ExecutionLogFiles.MAX_LOG_BYTES + markerBytes + 2)
+        assertTrue(text.startsWith("legacy line 0\n"))
+        assertEquals(1, text.split(ExecutionLogFiles.TRUNCATION_MARKER).size - 1)
+        assertTrue(text.trimEnd().endsWith(ExecutionLogFiles.TRUNCATION_MARKER))
+        assertTrue(text.trimEnd().lines().dropLast(1).last().matches(Regex("legacy line \\d+")))
+    }
 }
