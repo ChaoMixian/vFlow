@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.module.ModuleRegistry
+import com.chaomixian.vflow.core.module.ModuleRegistry.RegistrationOutcome
 import com.chaomixian.vflow.core.utils.StorageManager
 import com.google.gson.Gson
 import java.io.File
@@ -150,8 +151,17 @@ object ModuleManager {
                 val scriptContent = scriptFile.readText()
 
                 val module = ScriptedModule(manifest, scriptContent)
-                ModuleRegistry.register(module)
-                DebugLogger.d(TAG, "已加载用户模块: ${manifest.name} (${manifest.id})")
+                when (ModuleRegistry.register(module)) {
+                    RegistrationOutcome.REGISTERED ->
+                        DebugLogger.d(TAG, "已加载用户模块: ${manifest.name} (${manifest.id})")
+
+                    RegistrationOutcome.DUPLICATE ->
+                        DebugLogger.e(
+                            TAG,
+                            "跳过重复 ID 的脚本模块: ${manifest.name} (${manifest.id})；" +
+                                "已有来源 ${ModuleRegistry.getModule(manifest.id)?.let(ModuleRegistry::moduleSource)}"
+                        )
+                }
             }
         } catch (e: Exception) {
             DebugLogger.e(TAG, "加载模块 ${moduleDir.name} 失败", e)

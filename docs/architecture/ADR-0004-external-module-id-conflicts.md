@@ -115,6 +115,16 @@ Issue #191 已决定：内建继续 fail-fast，外部模块与内建或彼此�
 - 是否禁止外部模块使用 `vflow.` 前缀、是否强制反向域名命名，未决；本 ADR 只规定冲突处理。
 - AIDL/API 版本升级时，旧 provider 的 manifest 解析失败与 ID 冲突是两类错误，诊断文案和 UI 需要区分。
 
+## 实施记录
+
+### 2026-12-22：阶段 1 完成
+
+- `ModuleRegistry.register` 返回 `RegistrationOutcome`（`REGISTERED`/`DUPLICATE`）。内建初始化期（`isInitializing`）重复仍抛 `IllegalStateException`；运行期重复保留原实例、记录模块 ID 与已有/新来源，不再覆盖。外部模块强制重载通过 `unregisterIfSame` 只释放自己注册的实例，避免把同 ID 的其他来源一起删除。
+- `ExternalModuleManager` 在发现 provider 后按 `(packageName, className)` 排序，逐个读取 manifest；`planExternalRegistrations` 纯函数负责排序与冲突判定。仅当 `register` 返回 `REGISTERED` 后才写入 `providerComponents` 和执行实例归属；冲突项跳过并记录 `RejectedModule`（`moduleId`、provider 包名/类名、原因、已有模块来源与已有 provider）。
+- `getRejectedModules()` 暴露只读拒绝列表，供阶段 2 UI 使用。脚本 `ModuleManager` 处理重复结果：记录错误并跳过，不再覆盖已有模块。
+- 验证：`:app:testDebugUnitTest` 794 项、0 失败（新增 6 项）；`:app:assembleDebug` 通过；vflow36 冷启动后 Local Modules 显示 Built-in Modules (190)，动作选择器打开无崩溃，crash buffer 为空。
+- 未验证：未安装两个外部 provider APK，双 APK 同 ID 冲突、provider 排序的实际设备表现与冲突诊断 UI 留待阶段 2/手工验收。回滚时还原本阶段提交即可，不涉及持久化数据迁移。
+
 ## References
 
 - `app/src/main/java/com/chaomixian/vflow/core/workflow/module/ModuleRegistry.kt`
