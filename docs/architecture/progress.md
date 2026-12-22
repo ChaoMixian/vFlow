@@ -8,7 +8,7 @@
 
 | 批次 | Issue | PR | commit | 验证证据 | 状态 |
 |------|-------|----|--------|----------|------|
-| 1. WorkflowRepository 第一阶段 | [#170](https://github.com/Chaomixian/vFlow/issues/170) | [#172](https://github.com/Chaomixian/vFlow/pull/172) | [`a35bbe3a`](https://github.com/Chaomixian/vFlow/commit/a35bbe3a2c907a5093ed689443459591830bb282) | CI 通过；`:app:testDebugUnitTest` 743 项、0 失败；新增 7 项测试；`WorkflowStorageAccessTest` 静态门禁 | 已合并 |
+| 1. WorkflowRepository 第一阶段 | [#170](https://github.com/Chaomixian/vFlow/issues/170) | [#172](https://github.com/Chaomixian/vFlow/pull/172) | [`a35bbe3a`](https://github.com/Chaomixian/vFlow/commit/a35bbe3a2c907a5093ed689443459591830bb282) | CI 通过；`:app:testDebugUnitTest` 743 项、0 失败；新增 7 项测试；`WorkflowStorageAccessTest` 静态门禁；vflow36 AVD 复制/冷启动持久化冒烟通过 | 已合并 |
 | 2. 架构治理文档底座 | [#173](https://github.com/Chaomixian/vFlow/issues/173) | 本 PR（Closes #173） | 待合并 | `git diff --check`；文档链接与源码事实核对 | 进行中 |
 | 3. ExecutionSession | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 4. ModuleCatalog + Trigger manifest | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
@@ -18,7 +18,13 @@
 ### 证据口径
 
 - 批次 1 的可复核证据以 PR [#172](https://github.com/Chaomixian/vFlow/pull/172) 正文和仓库测试为准：743 项单测、0 失败，新增 read-your-writes、并发 save/delete/import、损坏数据保留、codec 一致性和直接 prefs 访问测试。
-- Issue [#171](https://github.com/Chaomixian/vFlow/issues/171) 提到 vflow36 模拟器复制/冷启动持久化冒烟通过，但 PR [#172](https://github.com/Chaomixian/vFlow/pull/172) 正文写明未做设备/模拟器实测；两种说法不一致，本表不把模拟器冒烟列为已确认证据，待补可复核记录。
+- 设备冒烟记录（2026-12-22）：
+  - 在 vflow36 AVD（emulator-5554，API 36，x86_64）安装由 PR #172 head `021518aa` 构建的 debug APK。
+  - 完成 onboarding 后 Home 显示 Total Workflows = 1（Hello vFlow）。
+  - Workflows 页对 Hello vFlow 执行 Duplicate，列表出现 Hello vFlow (副本)，计数 2。
+  - `adb shell am force-stop` 后 monkey 冷启动，两条工作流均持久化。
+  - logcat crash buffer 无 FATAL / AndroidRuntime 崩溃。
+  - 说明：这是模拟器证据，不是 OEM 真机；PR #172 正文的「未做设备实测」指合并前未记录，本记录为合并后补做。
 
 ## 状态定义
 
