@@ -28,6 +28,7 @@ import com.chaomixian.vflow.core.workflow.module.triggers.KeyEventTriggerModule
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.ITriggerHandler
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.KeyEventTriggerHandler
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.TriggerHandlerRegistry
+import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.extension.ExternalModuleManager
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.ui.common.AppearanceManager
@@ -387,7 +388,7 @@ class TriggerService : Service() {
 
                 val prefs = getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
                 val manualStopRequested = prefs.getBoolean(CoreManagementService.PREF_CORE_MANUAL_STOP_REQUESTED, false)
-                val mutualKeepAliveEnabled = prefs.getBoolean("mutual_keep_alive_enabled", true)
+                val mutualKeepAliveEnabled = AppSettings.from(this@TriggerService).mutualKeepAliveEnabled()
 
                 if (manualStopRequested || !mutualKeepAliveEnabled) {
                     if (!VFlowCoreBridge.ping()) {

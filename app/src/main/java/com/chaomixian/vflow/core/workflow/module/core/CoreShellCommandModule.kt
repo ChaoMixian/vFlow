@@ -4,10 +4,13 @@ import android.content.Context
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.execution.ExecutionContext
 import com.chaomixian.vflow.core.execution.VariableResolver
+import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.module.*
 import com.chaomixian.vflow.core.types.VTypeRegistry
 import com.chaomixian.vflow.core.types.basic.*
 import com.chaomixian.vflow.core.workflow.model.ActionStep
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.ShellPreferenceMode
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.services.VFlowCoreBridge
@@ -56,9 +59,10 @@ class CoreShellCommandModule : BaseModule() {
             MODE_SHELL -> listOf(PermissionManager.CORE)
             // 自动模式下，根据用户的默认 shell 偏好设置决定
             else -> {
-                val prefs = com.chaomixian.vflow.core.logging.LogManager.applicationContext.getSharedPreferences("vFlowPrefs", android.content.Context.MODE_PRIVATE)
-                val defaultShellMode = prefs.getString("default_shell_mode", "shizuku")
-                if (defaultShellMode == "root") {
+                val shellMode = AppSettings.from(LogManager.applicationContext).shellMode()
+                if (shellMode == ShellPreferenceMode.ROOT ||
+                    shellMode == ShellPreferenceMode.CORE_ROOT
+                ) {
                     listOf(PermissionManager.CORE_ROOT)
                 } else {
                     listOf(PermissionManager.CORE)

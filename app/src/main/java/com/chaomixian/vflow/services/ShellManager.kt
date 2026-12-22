@@ -9,6 +9,8 @@ import android.os.IBinder
 import android.provider.Settings
 import android.view.Surface
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.ShellPreferenceMode
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.core.logging.LogManager
@@ -80,13 +82,11 @@ object ShellManager {
      * @return 包含 PermissionManager.ROOT 或 PermissionManager.SHIZUKU 的列表。
      */
     fun getRequiredPermissions(context: Context): List<Permission> {
-        val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-        val defaultMode = prefs.getString("default_shell_mode", "shizuku")
-        return when (defaultMode) {
-            "root" -> listOf(PermissionManager.ROOT)
-            "core" -> listOf(PermissionManager.CORE)
-            "core_root" -> listOf(PermissionManager.CORE_ROOT)
-            else -> listOf(PermissionManager.SHIZUKU)
+        return when (AppSettings.from(context).shellMode()) {
+            ShellPreferenceMode.ROOT -> listOf(PermissionManager.ROOT)
+            ShellPreferenceMode.CORE -> listOf(PermissionManager.CORE)
+            ShellPreferenceMode.CORE_ROOT -> listOf(PermissionManager.CORE_ROOT)
+            ShellPreferenceMode.SHIZUKU -> listOf(PermissionManager.SHIZUKU)
         }
     }
 
@@ -281,13 +281,11 @@ object ShellManager {
         return withContext(Dispatchers.IO) {
             // 确定最终使用的模式
             val finalMode = if (mode == ShellMode.AUTO) {
-                val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-                val defaultMode = prefs.getString("default_shell_mode", "shizuku")
-                when (defaultMode) {
-                    "root" -> ShellMode.ROOT
-                    "core" -> ShellMode.CORE
-                    "core_root" -> ShellMode.CORE_ROOT
-                    else -> ShellMode.SHIZUKU
+                when (AppSettings.from(context).shellMode()) {
+                    ShellPreferenceMode.ROOT -> ShellMode.ROOT
+                    ShellPreferenceMode.CORE -> ShellMode.CORE
+                    ShellPreferenceMode.CORE_ROOT -> ShellMode.CORE_ROOT
+                    ShellPreferenceMode.SHIZUKU -> ShellMode.SHIZUKU
                 }
             } else {
                 mode

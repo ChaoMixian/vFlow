@@ -11,6 +11,8 @@ import androidx.core.app.NotificationCompat
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.locale.LocaleManager
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.CoreLaunchMode
 import com.chaomixian.vflow.ui.common.AppearanceManager
 import kotlinx.coroutines.*
 
@@ -142,15 +144,9 @@ class CoreManagementService : Service() {
             }
             // 自动启动模式或手动启动 - 读取 Core 专用偏好
             else -> {
-                val prefs = getSharedPreferences("vFlowPrefs", MODE_PRIVATE)
-                val coreMode = prefs.getString("preferred_core_launch_mode", "shizuku")
-                when (coreMode) {
-                    "root" -> CoreLauncher.LaunchMode.ROOT
-                    "shizuku" -> CoreLauncher.LaunchMode.SHIZUKU
-                    else -> {
-                        DebugLogger.w(TAG, "未知的启动模式: $coreMode，使用 SHIZUKU")
-                        CoreLauncher.LaunchMode.SHIZUKU
-                    }
+                when (AppSettings.from(this).coreLaunchMode()) {
+                    CoreLaunchMode.ROOT -> CoreLauncher.LaunchMode.ROOT
+                    CoreLaunchMode.SHIZUKU -> CoreLauncher.LaunchMode.SHIZUKU
                 }
             }
         }

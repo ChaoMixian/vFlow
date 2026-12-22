@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.utils.StorageManager
+import com.chaomixian.vflow.data.settings.AppSettings
 import rikka.shizuku.Shizuku
 
 /**
@@ -28,9 +29,8 @@ object ShellDiagnostic {
         checkRootStatus(context)
 
         // 3. 检查当前 Shell 偏好
-        val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-        val mode = prefs.getString("default_shell_mode", "shizuku")
-        DebugLogger.d(TAG, "当前首选 Shell 模式: $mode")
+        val mode = AppSettings.from(context).shellMode()
+        DebugLogger.d(TAG, "当前首选 Shell 模式: ${mode.preferenceValue}")
 
         DebugLogger.d(TAG, "=== Shell 环境诊断结束 ===")
     }

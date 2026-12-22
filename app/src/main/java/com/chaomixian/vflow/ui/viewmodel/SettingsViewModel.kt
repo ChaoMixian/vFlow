@@ -9,6 +9,8 @@ import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.telemetry.TelemetryManager
 import com.chaomixian.vflow.core.workflow.model.ActionStepExecutionSettings
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.ShellPreferenceMode
 import com.chaomixian.vflow.data.update.UpdateChecker
 import com.chaomixian.vflow.data.update.UpdateInfo
 import com.chaomixian.vflow.services.ShellManager
@@ -41,7 +43,7 @@ data class SettingsUiState(
     val defaultRetryCount: Int = ActionStepExecutionSettings.DEFAULT_RETRY_COUNT,
     val defaultRetryIntervalMillis: Long = ActionStepExecutionSettings.DEFAULT_RETRY_INTERVAL_MS,
     val allowShowOnLockScreen: Boolean = false,
-    val defaultShellMode: String = "shizuku",
+    val defaultShellMode: String = ShellPreferenceMode.SHIZUKU.preferenceValue,
     val loggingEnabled: Boolean = false,
     val telemetryEnabled: Boolean = false,
     val isShizukuActive: Boolean = false,
@@ -94,10 +96,7 @@ class SettingsViewModel : ViewModel() {
                     ActionStepExecutionSettings.DEFAULT_RETRY_INTERVAL_MS
                 ),
                 allowShowOnLockScreen = OverlayUiPreferences.isShowOnLockScreenAllowed(context),
-                defaultShellMode = prefs.getString(
-                    KEY_DEFAULT_SHELL_MODE,
-                    DEFAULT_SHELL_MODE
-                ) ?: DEFAULT_SHELL_MODE,
+                defaultShellMode = AppSettings.from(context).shellMode().preferenceValue,
                 loggingEnabled = DebugLogger.isLoggingEnabled(),
                 telemetryEnabled = TelemetryManager.isEnabled(context),
                 isShizukuActive = ShellManager.isShizukuActive(context),
@@ -216,9 +215,10 @@ class SettingsViewModel : ViewModel() {
         _uiState.update { it.copy(allowShowOnLockScreen = enabled) }
     }
 
-    fun setDefaultShellMode(context: Context, mode: String) = editPref(context) {
-        putString(KEY_DEFAULT_SHELL_MODE, mode)
-        _uiState.update { it.copy(defaultShellMode = mode) }
+    fun setDefaultShellMode(context: Context, mode: String) {
+        val shellMode = AppSettings.shellModeFromPreference(mode)
+        AppSettings.from(context).setShellMode(shellMode)
+        _uiState.update { it.copy(defaultShellMode = shellMode.preferenceValue) }
     }
 
     fun setAutoCheckUpdatesEnabled(context: Context, enabled: Boolean) = editPref(context) {
@@ -262,7 +262,6 @@ class SettingsViewModel : ViewModel() {
         const val PREFS_NAME = "vFlowPrefs"
         const val KEY_ACCESSIBILITY_DISGUISE = "accessibilityDisguiseEnabled"
 
-        private const val DEFAULT_SHELL_MODE = "shizuku"
         private const val KEY_AUTO_CHECK_UPDATES_ENABLED = "autoCheckUpdatesEnabled"
         private const val KEY_DYNAMIC_COLOR_ENABLED = "dynamicColorEnabled"
         private const val KEY_PROGRESS_NOTIFICATION_ENABLED = "progressNotificationEnabled"
@@ -275,6 +274,6 @@ class SettingsViewModel : ViewModel() {
         private const val KEY_DEFAULT_ERROR_POLICY = "defaultErrorPolicy"
         private const val KEY_DEFAULT_RETRY_COUNT = "defaultRetryCount"
         private const val KEY_DEFAULT_RETRY_INTERVAL = "defaultRetryInterval"
-        private const val KEY_DEFAULT_SHELL_MODE = "default_shell_mode"
+        private const val KEY_DEFAULT_SHELL_MODE = AppSettings.KEY_DEFAULT_SHELL_MODE
     }
 }
