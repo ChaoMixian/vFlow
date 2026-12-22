@@ -9,26 +9,35 @@
 | 批次 | Issue | PR | commit | 验证证据 | 状态 |
 |------|-------|----|--------|----------|------|
 | 1. WorkflowRepository 第一阶段 | [#170](https://github.com/Chaomixian/vFlow/issues/170) | [#172](https://github.com/Chaomixian/vFlow/pull/172) | [`a35bbe3a`](https://github.com/Chaomixian/vFlow/commit/a35bbe3a2c907a5093ed689443459591830bb282) | CI 通过；`:app:testDebugUnitTest` 743 项、0 失败；新增 7 项测试；`WorkflowStorageAccessTest` 静态门禁；vflow36 AVD 复制/冷启动持久化冒烟通过 | 已合并 |
-| 2. 架构治理文档底座 | [#173](https://github.com/Chaomixian/vFlow/issues/173) | 本 PR（Closes #173） | 待合并 | `git diff --check`；文档链接与源码事实核对 | 进行中 |
-| 3. ExecutionSession | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
-| 4. ModuleCatalog + Trigger manifest | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
-| 4a. 模块/触发器 ID 常量与重复检测（第一批） | [#177](https://github.com/Chaomixian/vFlow/issues/177) | [#178](https://github.com/Chaomixian/vFlow/pull/178) | [`d9912ab5`](https://github.com/Chaomixian/vFlow/commit/d9912ab5) | `./gradlew :app:testDebugUnitTest` 757 项、0 失败（仓库外副本）；新增 4 项测试与源码级 ID 唯一性/常量字面量门禁；`git diff --check` 干净 | 进行中 |
-| 4b. ExecutionLogger 进程级幂等与顺序消费 | [#179](https://github.com/Chaomixian/vFlow/issues/179) | 本 PR（Closes #179） | 待合并 | `./gradlew :app:testDebugUnitTest` 761 项、0 失败（仓库外副本）；新增 4 项测试覆盖重复初始化、stop/重启、顺序消费与不去重；`git diff --check` 干净 | 进行中 |
-| 4c. 共享 ShellProcessRunner | [#181](https://github.com/Chaomixian/vFlow/issues/181) | 本 PR（Closes #181） | 本分支 | `./gradlew :shell:test` 11 项、0 失败；`./gradlew :app:testDebugUnitTest` 755 项、0 失败；跨模块合计 766 项；`:app:assembleDebug` 通过；`vFlowCore.dex` 含 `com/chaomixian/vflow/shell/ShellProcessRunner`；`git diff --check` 干净 | 进行中 |
-| 4d. 外观/Overlay 偏好迁出 UI 层 | [#183](https://github.com/Chaomixian/vFlow/issues/183) | 本 PR（Closes #183） | 本分支 | `./gradlew :app:testDebugUnitTest` 762 项、0 失败（仓库外副本）；新增 7 项测试（UI 归属门禁 2、`clampAppScale` 边界 3、Overlay 默认值/写入读取 2）；`:app:assembleDebug` 通过；`git diff --check` 干净 | 进行中 |
+| 2. 架构治理文档底座 | [#173](https://github.com/Chaomixian/vFlow/issues/173) | [#175](https://github.com/Chaomixian/vFlow/pull/175) | [`14598249`](https://github.com/Chaomixian/vFlow/commit/145982496013a8933ad2320efa943818a91a278a) | CI 通过；`git diff --check` 干净；文档 Issue/PR/commit 链接与源码事实核对 | 已合并 |
+| 3. vFlowPrefs 关键设置读取权威（AppSettings） | [#174](https://github.com/Chaomixian/vFlow/issues/174) | [#176](https://github.com/Chaomixian/vFlow/pull/176) | [`c1d2cb15`](https://github.com/Chaomixian/vFlow/commit/c1d2cb15d68943e429ac082dad7751a04ffd4813) | CI 通过；`:app:testDebugUnitTest` 753 项、0 失败（仓库外副本）；新增 7 项 `AppSettingsTest` 与 3 项静态门禁；vflow36 安装后 Core 设置页与冷启动冒烟通过，无 FATAL | 已合并 |
+| 4. ModuleCatalog + Trigger manifest | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 4a 已完成；合并双注册表、全量 ID 常量化与外部模块冲突策略待决策 | planned |
+| 4a. 模块/触发器 ID 常量与重复检测（第一批） | [#177](https://github.com/Chaomixian/vFlow/issues/177) | [#178](https://github.com/Chaomixian/vFlow/pull/178) | [`8a2c2d57`](https://github.com/Chaomixian/vFlow/commit/8a2c2d57cc9f7c276127ffd835bf34d415c19604) | CI 通过；`./gradlew :app:testDebugUnitTest` 757 项、0 失败（仓库外副本）；新增 4 项测试与源码级 ID 唯一性/常量字面量门禁；vflow36 冷启动后 Local Modules 显示 Built-in Modules (190)，无 FATAL；`git diff --check` 干净 | 已合并 |
+| 4b. ExecutionLogger 进程级幂等与顺序消费 | [#179](https://github.com/Chaomixian/vFlow/issues/179) | [#180](https://github.com/Chaomixian/vFlow/pull/180) | [`a17d6770`](https://github.com/Chaomixian/vFlow/commit/a17d67701c1f7f10328807091db349e35ff77e16) | CI 通过；`./gradlew :app:testDebugUnitTest` 761 项、0 失败（仓库外副本）；新增 4 项测试覆盖重复初始化、stop/重启、顺序消费与不去重；vflow36 连续执行 Hello vFlow 两次，日志恰好 2 条且无重复，无 FATAL；`git diff --check` 干净 | 已合并 |
+| 4c. 共享 ShellProcessRunner | [#181](https://github.com/Chaomixian/vFlow/issues/181) | [#182](https://github.com/Chaomixian/vFlow/pull/182) | [`976d053b`](https://github.com/Chaomixian/vFlow/commit/976d053b6230e7cdcf56c8b7eccd873a45e6f41d) | CI 通过；`./gradlew :shell:test` 11 项、0 失败；`./gradlew :app:testDebugUnitTest` 755 项、0 失败；跨模块合计 766 项；`:app:assembleDebug` 通过；`vFlowCore.dex` 含 `com/chaomixian/vflow/shell/ShellProcessRunner`；vflow36 启动正常、Local Modules 190、Hello vFlow 执行成功且日志 +1，无 FATAL；`git diff --check` 干净 | 已合并 |
+| 4d. 外观/Overlay 偏好迁出 UI 层 | [#183](https://github.com/Chaomixian/vFlow/issues/183) | [#184](https://github.com/Chaomixian/vFlow/pull/184) | [`f1cbcb21`](https://github.com/Chaomixian/vFlow/commit/f1cbcb2109e5552b8643ffd9ca47e6a5ab837af4) | CI 通过；`./gradlew :app:testDebugUnitTest` 762 项、0 失败（仓库外副本）；新增 7 项测试（UI 归属门禁 2、`clampAppScale` 边界 3、Overlay 默认值/写入读取 2）；`:app:assembleDebug` 通过；vflow36 设置页 Appearance/Scale 与锁屏选项正常，Hello vFlow 执行成功（日志 +1），无 FATAL；`git diff --check` 干净 | 已合并 |
 | 5. CoreManager 生命周期收敛 | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 6. App-Core Protocol | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
+| 7. ExecutionSession | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 
 ### 证据口径
 
-- 批次 1 的可复核证据以 PR [#172](https://github.com/Chaomixian/vFlow/pull/172) 正文和仓库测试为准：743 项单测、0 失败，新增 read-your-writes、并发 save/delete/import、损坏数据保留、codec 一致性和直接 prefs 访问测试。
-- 设备冒烟记录（2026-12-22）：
-  - 在 vflow36 AVD（emulator-5554，API 36，x86_64）安装由 PR #172 head `021518aa` 构建的 debug APK。
-  - 完成 onboarding 后 Home 显示 Total Workflows = 1（Hello vFlow）。
-  - Workflows 页对 Hello vFlow 执行 Duplicate，列表出现 Hello vFlow (副本)，计数 2。
-  - `adb shell am force-stop` 后 monkey 冷启动，两条工作流均持久化。
-  - logcat crash buffer 无 FATAL / AndroidRuntime 崩溃。
-  - 说明：这是模拟器证据，不是 OEM 真机；PR #172 正文的「未做设备实测」指合并前未记录，本记录为合并后补做。
+按批次列出可复核测试与设备证据；同一事实以 PR 正文、`origin/master` 提交和仓库测试为准。
+
+- 批次 1（#170/PR [#172](https://github.com/Chaomixian/vFlow/pull/172)）：743 项单测、0 失败，新增 read-your-writes、并发 save/delete/import、损坏数据保留、codec 一致性和直接 prefs 访问测试；`WorkflowStorageAccessTest` 静态门禁；CI 通过。
+- 批次 2（#173/PR [#175](https://github.com/Chaomixian/vFlow/pull/175)）：`git diff --check` 干净；文档 Issue/PR/commit 链接与源码事实核对；CI 通过。
+- 批次 3（#174/PR [#176](https://github.com/Chaomixian/vFlow/pull/176)）：753 项单测、0 失败；新增 7 项 `AppSettingsTest` 与 3 项静态门禁；CI 通过；vflow36 安装 debug APK 后 Core 设置页与冷启动冒烟通过，无 FATAL。
+- 批次 4a（#177/PR [#178](https://github.com/Chaomixian/vFlow/pull/178)）：757 项单测、0 失败；新增 4 项测试覆盖源码级 ID 唯一性、常量字面量门禁与重复检测；CI 通过；vflow36 冷启动后 Local Modules 显示 Built-in Modules (190)，无 FATAL。
+- 批次 4b（#179/PR [#180](https://github.com/Chaomixian/vFlow/pull/180)）：761 项单测、0 失败；新增 4 项测试覆盖重复初始化、stop/重启、顺序消费与不去重；CI 通过；vflow36 连续执行 Hello vFlow 两次，`vFlowLogPrefs` 恰好 2 条 `Execution completed`，无重复，无 FATAL。
+- 批次 4c（#181/PR [#182](https://github.com/Chaomixian/vFlow/pull/182)）：`:shell:test` 11 项、0 失败；`:app:testDebugUnitTest` 755 项、0 失败；跨模块合计 766 项；`:app:assembleDebug` 通过；`vFlowCore.dex` 含 `com/chaomixian/vflow/shell/ShellProcessRunner`；CI 通过；vflow36 启动正常、Local Modules 190、Hello vFlow 执行成功且日志 +1，无 FATAL。
+- 批次 4d（#183/PR [#184](https://github.com/Chaomixian/vFlow/pull/184)）：762 项单测、0 失败；新增 7 项测试（UI 归属门禁 2、`clampAppScale` 边界 3、Overlay 默认值/写入读取 2）；`:app:assembleDebug` 通过；CI 通过；vflow36 设置页 Appearance/Scale 与锁屏选项正常，Hello vFlow 执行成功（日志 +1），无 FATAL。
+- 设备冒烟记录（2026-12-22，vflow36 AVD：emulator-5554，API 36，x86_64）：
+  - 批次 1：安装由 PR #172 head `021518aa` 构建的 debug APK；完成 onboarding 后 Home 显示 Total Workflows = 1（Hello vFlow）；Workflows 页对 Hello vFlow 执行 Duplicate，列表出现 Hello vFlow (副本)，计数 2；`adb shell am force-stop` 后 monkey 冷启动，两条工作流均持久化；logcat crash buffer 无 FATAL / AndroidRuntime 崩溃。
+  - 批次 4a：冷启动后 Local Modules 显示 Built-in Modules (190)，无 FATAL。
+  - 批次 4b：连续执行 Hello vFlow 两次，`vFlowLogPrefs` 恰好 2 条 `Execution completed`，无重复，无 FATAL。
+  - 批次 4c：启动正常、Local Modules 190、Hello vFlow 执行成功且日志 +1，无 FATAL。
+  - 批次 4d：设置页 Appearance/Scale 与锁屏选项正常，Hello vFlow 执行成功（日志 +1），无 FATAL。
+  - 说明：以上为 vflow36 模拟器证据，不是 OEM 真机；批次 1 的 PR #172 正文「未做设备实测」指合并前未记录，本记录为合并后补做。
 
 ## 状态定义
 
