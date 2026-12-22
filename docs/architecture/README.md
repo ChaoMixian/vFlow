@@ -17,6 +17,7 @@
 |------|------|----------|
 | `app/` | Android 应用与组合根；包含 UI、服务、HTTP API、工作流模型、执行器和模块实现 | `MainActivity`、`TriggerService`、`ApiService` |
 | `core/` | 独立 JVM 进程；Master/Worker 权限分层与系统服务封装，构建为 dex 放入 App assets | `core/.../server/VFlowCore.kt` |
+| `shell/` | 纯 JVM 共享进程执行权威；负责并发读取 stdout/stderr、stdin、超时终止和输出上限 | `ShellProcessRunner`、`ShellProcessResult` |
 | 模块系统 | 动作/触发/数据等模块契约与实现；模块实例注册和触发器处理器注册分离 | `ActionModule`、`ModuleRegistry`、`TriggerHandlerRegistry` |
 | UI | Compose 与传统 View 界面；调用服务、执行器和领域接口，不拥有持久化权威 | `ui/main`、`ui/workflow_editor`、`ui/settings` |
 | 存储边界 | 工作流定义持久化、文件夹持久化、设置与 API Token 分属不同存储 | `WorkflowRepository`、`FolderManager`、`vFlowPrefs`、`AuthManager` |
@@ -38,7 +39,7 @@ Android 能力 / SharedPreferences / 文件 / vFlow Core TCP 或 Unix Socket
 
 ### Core 边界
 
-`core/` 是 `java-library` + Kotlin JVM 模块，仅 `compileOnly` 依赖 `android.jar`，运行在 `app_process` 中。它不依赖 `app/` 的 UI、服务或工作流代码，App 通过构建任务把 Core dex 放入 `app/src/main/assets/`。
+`core/` 是 `java-library` + Kotlin JVM 模块，仅 `compileOnly` 依赖 `android.jar`，运行在 `app_process` 中。它不依赖 `app/` 的 UI、服务或工作流代码，App 通过构建任务把 Core dex 放入 `app/src/main/assets/`。App 与 Core 的进程执行共享纯 JVM `:shell` 模块，该模块不依赖 Android。
 
 ```text
 App (VFlowCoreBridge)
@@ -57,8 +58,10 @@ VFlowCore Master (19999 或 Unix socket)
 - `ui/` -> `services/`、`core/execution/`、`core/workflow/`、`core/module/`
 - `services/` -> 领域门面、权威实现、Android 系统 API
 - `api/` -> 领域门面与 `WorkflowExecutor`
+- `app/` -> `:shell` 的共享进程执行实现
 - `app/` -> `core/` 的协议边界（Socket）；不通过 Gradle 直接依赖
-- `core/` -> Android 框架存根、JDK、`org.json`
+- `core/` -> `:shell`、Android 框架存根、JDK、`org.json`
+- `:shell` -> JDK
 
 禁止：
 
@@ -109,6 +112,7 @@ VFlowCore Master (19999 或 Unix socket)
 | Core 生命周期 | `CoreManager.kt` | 目标权威，入口尚未完全收敛 |
 | App/Core 协议 | `VFlowCoreBridge.kt` + `core/.../Config.kt` | 手写 target/method 字符串 |
 | HTTP API 认证 | `AuthManager.kt` + `ApiServer.kt` | Token 认证；与 Core Socket 认证是两套边界 |
+| Shell 命令执行 | `shell/src/main/java/com/chaomixian/vflow/shell/ShellProcessRunner.kt` | App 与 Core 的唯一进程执行权威；App 仅保留 Android 结果适配与监督命令 |
 
 ## 已记录熵源
 

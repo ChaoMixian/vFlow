@@ -20,5 +20,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "vFlow"
+include(":shell")
 include(":app")
 include(":core")

@@ -7,6 +7,7 @@ import com.chaomixian.vflow.server.common.Config
 import com.chaomixian.vflow.server.wrappers.ServiceWrapper
 import com.chaomixian.vflow.server.wrappers.IWrapper
 import com.chaomixian.vflow.server.wrappers.StreamingWrapper
+import com.chaomixian.vflow.shell.ShellProcessRunner
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -29,6 +30,11 @@ abstract class BaseWorker(
     @Volatile
     private var isRunning = true
     private val executor = Executors.newCachedThreadPool()
+    private val shellRunner = ShellProcessRunner(
+        maxOutputBytes = 4 * 1024 * 1024,
+        timeoutMillis = 60_000,
+        terminationGraceMillis = 0
+    )
 
     // 服务注册表: Target Name -> Wrapper 实例 (支持 ServiceWrapper 和 IWrapper)
     protected val serviceWrappers = ConcurrentHashMap<String, ServiceWrapper>()
@@ -294,25 +300,26 @@ abstract class BaseWorker(
 
     private fun executeCommand(command: String): ShellExecResult {
         return try {
-            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-
-            val stdout = process.inputStream.bufferedReader().use { it.readText() }
-            val stderr = process.errorStream.bufferedReader().use { it.readText() }
-            val exitCode = process.waitFor()
-
-            if (exitCode == 0) {
+            val result = shellRunner.run({
+                Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
+            })
+            if (result.failure != null) {
                 ShellExecResult(
-                    output = stdout.trim(),
-                    exitCode = exitCode,
-                    success = true
-                )
-            } else {
-                val errorMsg = if (stderr.isNotBlank()) stderr else if (stdout.isNotBlank()) stdout else "Exit code $exitCode"
-                ShellExecResult(
-                    output = "Error: ${errorMsg.trim()}",
-                    exitCode = exitCode,
+                    output = "Error: ${result.failure}",
+                    exitCode = result.exitCode,
                     success = false
                 )
+            } else {
+                val success = result.exitCode == 0
+                val output = if (success) {
+                    result.stdout.trim()
+                } else {
+                    val errorMsg = result.stderr.ifBlank {
+                        result.stdout.ifBlank { "Exit code ${result.exitCode}" }
+                    }
+                    "Error: ${errorMsg.trim()}"
+                }
+                ShellExecResult(output, result.exitCode, success)
             }
         } catch (e: Exception) {
             ShellExecResult(

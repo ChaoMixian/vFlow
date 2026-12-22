@@ -1,4 +1,4 @@
-package com.chaomixian.vflow.services
+package com.chaomixian.vflow.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,8 +16,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class ShellProcessRunnerTest {
-    private val runner = androidShellProcessRunner()
-
     @Test
     fun drainsBothPipesWhenTheProducerCannotCloseEitherPipeUntilBothHaveBeenWritten() {
         val process = PipedProcess()
@@ -30,7 +28,7 @@ class ShellProcessRunnerTest {
             process.finish(0)
         }
 
-        val result = runner.run({ process })
+        val result = ShellProcessRunner(maxOutputBytes = 4 * 1024 * 1024).run({ process })
 
         assertEquals(stdout, result.stdout)
         assertEquals(stderr, result.stderr)
@@ -49,14 +47,12 @@ class ShellProcessRunnerTest {
             process.finish(23)
         }
 
-        val result = runner.run({ process })
+        val result = ShellProcessRunner(maxOutputBytes = 4 * 1024 * 1024).run({ process })
 
         assertEquals(stdout, result.stdout)
         assertEquals("\nproblem\r\n\r\ndetail\n", result.stderr)
         assertEquals(23, result.exitCode)
         assertNull(result.failure)
-        assertEquals("Error: problem\r\n\r\ndetail", result.asRootResult().output)
-        assertEquals("Error (code 23): problem\n\ndetail", result.asShizukuResult().output)
     }
 
     @Test
@@ -102,9 +98,6 @@ class ShellProcessRunnerTest {
         assertEquals("a".repeat(1024), result.stdout)
         assertEquals(19, result.exitCode)
         assertTrue(result.failure.orEmpty().contains("1024 bytes"))
-        assertFalse(result.asRootResult().success)
-        assertFalse(result.asShizukuResult().success)
-        assertTrue(result.asRootResult().output.endsWith("\nstdout:\n${result.stdout}"))
         assertFalse(process.terminated)
     }
 
@@ -121,8 +114,7 @@ class ShellProcessRunnerTest {
         assertTrue("first".startsWith(result.stdout))
         assertTrue("second".startsWith(result.stderr))
         assertEquals(0, result.exitCode)
-        assertFalse(result.asRootResult().success)
-        assertFalse(result.asShizukuResult().success)
+        assertTrue(result.failure.orEmpty().contains("8 bytes"))
     }
 
     @Test
@@ -137,6 +129,23 @@ class ShellProcessRunnerTest {
 
         assertEquals(binary.toString(Charsets.UTF_8), result.stdout)
         assertEquals("é", result.stderr)
+        assertNull(result.failure)
+    }
+
+    @Test
+    fun writesInputToProcessStdin() {
+        val process = PipedProcess()
+        process.stdout.close()
+        process.stderr.close()
+
+        val result = ShellProcessRunner(timeoutMillis = 2_000, maxOutputBytes = 1024).run({ process }) { stdin ->
+            stdin.write("echo hello\n".toByteArray())
+            stdin.flush()
+            process.finish(0)
+        }
+
+        assertEquals("echo hello\n", process.stdin.toString(Charsets.UTF_8.name()))
+        assertEquals(0, result.exitCode)
         assertNull(result.failure)
     }
 
@@ -162,21 +171,6 @@ class ShellProcessRunnerTest {
     }
 
     @Test
-    fun keepsLegacySuccessAndExitFailureFormatting() {
-        val output = ShellProcessResult("\n\r\n  a\r\n\r\nb  \n", "ignored", 0)
-        val empty = ShellProcessResult("", "ignored", 0)
-        val missingStderr = ShellProcessResult("fallback output\n", "", 3)
-
-        assertEquals("a\r\n\r\nb", output.asRootResult().output)
-        assertEquals("  a\n\nb  ", output.asShizukuResult().output)
-        assertEquals("Success", empty.asRootResult().output)
-        assertEquals("Command executed successfully", empty.asShizukuResult().output)
-        assertEquals("Error: fallback output", missingStderr.asRootResult().output)
-        assertEquals("Error (code 3): Command failed with no error message", missingStderr.asShizukuResult().output)
-        assertEquals("a\n", ShellProcessResult("a\n\r", "", 0).asShizukuResult().output)
-    }
-
-    @Test
     fun carriesBase64FileContentAndLargeFileDigestWithoutChangingTheText() {
         val binary = ByteArray(2 * 1024 * 1024) { (it * 17).toByte() }
         val encoder = Base64.getMimeEncoder(76, byteArrayOf('\n'.code.toByte()))
@@ -189,12 +183,11 @@ class ShellProcessRunnerTest {
             process.finish(0)
         }
 
-        val result = runner.run({ process })
+        val result = ShellProcessRunner(maxOutputBytes = 4 * 1024 * 1024).run({ process })
 
-        assertEquals(base64, result.asRootResult().output)
-        assertEquals(base64, result.asShizukuResult().output)
-        assertTrue(binary.contentEquals(Base64.getMimeDecoder().decode(result.asShizukuResult().output)))
+        assertEquals("$base64\n", result.stdout)
         assertEquals("$digest  large-file\n", result.stderr)
+        assertTrue(binary.contentEquals(Base64.getMimeDecoder().decode(result.stdout)))
         assertNull(result.failure)
     }
 
@@ -208,22 +201,23 @@ class ShellProcessRunnerTest {
             process.finish(7)
         }
 
-        val result = runner.run({ process })
-        val shizuku = result.asShizukuResult()
+        val result = ShellProcessRunner(maxOutputBytes = 4 * 1024 * 1024).run({ process })
 
         assertEquals(prefix, result.stdout)
-        assertEquals(7, shizuku.exitCode)
-        assertFalse(shizuku.success)
-        assertEquals("Error: Shell output exceeded 4194304 bytes\nstdout:\n$prefix", shizuku.output)
+        assertEquals(7, result.exitCode)
+        assertEquals(
+            "Shell output exceeded 4194304 bytes",
+            result.failure
+        )
     }
 
     private class PipedProcess : Process() {
         private val stdoutPipe = PipedInputStream(1024)
         private val stderrPipe = PipedInputStream(1024)
         private val exited = CountDownLatch(1)
-        private val stdin = ByteArrayOutputStream()
         private var code = 0
 
+        val stdin = ByteArrayOutputStream()
         val stdout = PipedOutputStream(stdoutPipe)
         val stderr = PipedOutputStream(stderrPipe)
         var terminated = false

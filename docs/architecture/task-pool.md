@@ -13,6 +13,7 @@
 | 事项 | Issue / PR | 交付 |
 |------|------------|------|
 | 架构治理文档底座 | [#173](https://github.com/Chaomixian/vFlow/issues/173) / 本 PR | 架构 README、进度、ADR-0001、任务池 |
+| 共享 Shell 执行权威 | [#181](https://github.com/Chaomixian/vFlow/issues/181) / 本 PR | 新增纯 JVM `:shell`；App/Core 统一使用 `ShellProcessRunner`；删除 App/Core 重复执行逻辑；保留 App 结果与命令监督适配 |
 
 ## 候选
 

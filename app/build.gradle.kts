@@ -147,6 +147,8 @@ android {
 
 dependencies {
 
+    implementation(project(":shell"))
+
     implementation(libs.androidx.foundation)
     implementation(libs.androidx.foundation.layout)
     val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
