@@ -12,7 +12,7 @@
 | 2. 架构治理文档底座 | [#173](https://github.com/Chaomixian/vFlow/issues/173) | 本 PR（Closes #173） | 待合并 | `git diff --check`；文档链接与源码事实核对 | 进行中 |
 | 3. ExecutionSession | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 4. ModuleCatalog + Trigger manifest | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
-| 4a. 模块/触发器 ID 常量与重复检测（第一批） | [#177](https://github.com/Chaomixian/vFlow/issues/177) | 本 PR（Closes #177） | 待合并 | `./gradlew :app:testDebugUnitTest` 757 项、0 失败（仓库外副本）；新增 4 项测试与源码级 ID 唯一性/常量字面量门禁；`git diff --check` 干净 | 进行中 |
+| 4a. 模块/触发器 ID 常量与重复检测（第一批） | [#177](https://github.com/Chaomixian/vFlow/issues/177) | [#178](https://github.com/Chaomixian/vFlow/pull/178) | [`d9912ab5`](https://github.com/Chaomixian/vFlow/commit/d9912ab5) | `./gradlew :app:testDebugUnitTest` 757 项、0 失败（仓库外副本）；新增 4 项测试与源码级 ID 唯一性/常量字面量门禁；`git diff --check` 干净 | 进行中 |
 | 5. CoreManager 生命周期收敛 | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 6. App-Core Protocol | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 
