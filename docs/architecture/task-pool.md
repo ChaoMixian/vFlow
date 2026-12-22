@@ -20,6 +20,12 @@
 | 外部模块 ID 冲突阶段 1 | [#196](https://github.com/Chaomixian/vFlow/issues/196) / [#198](https://github.com/Chaomixian/vFlow/pull/198) | [`d7090125`](https://github.com/Chaomixian/vFlow/commit/d7090125c3d9b74fffe6f057a30c856676633437) | 注册返回 `REGISTERED`/`DUPLICATE`，运行期重复保留原实例；外部 provider 按 `(packageName, className)` 排序后先到先得；仅注册成功写 `providerComponents`；`getRejectedModules()` 暴露结构化诊断；脚本重复跳过；794 项单测全绿；未做双 APK/冲突安装验证，阶段 2 UI 呈现待实施 |
 | 源文件目录与 package 一致性门禁 | [#187](https://github.com/Chaomixian/vFlow/issues/187) / [#204](https://github.com/Chaomixian/vFlow/pull/204) | [`4da7dbe0`](https://github.com/Chaomixian/vFlow/commit/4da7dbe0506997234faec06f019d9f7b30636758) | `ModuleRegistry`、`OverlayUIActivity` 纯 rename 到 package 目录；新增 `PackageDirectoryConsistencyTest` 扫描 `app/src/{main,test}/java` 752 个 `.kt`；临时不匹配探针验证门禁确实失败；800 项单测全绿；待合并 |
 
+## 进行中
+
+| 事项 | Issue / PR | commit | 结果 |
+|------|------------|--------|------|
+| 保活恢复：开机权限守护与持续重试 | [#208](https://github.com/Chaomixian/vFlow/issues/208) / [#209](https://github.com/Chaomixian/vFlow/issues/209) | - | 保活审计 #208 确认国产 ROM 冻结后台的三处缺口；本批仅做增量恢复：开机/升级补齐权限守护与 Core 启动异常捕获，App→Core 与 Core→App watcher 改为前 10 次 30s、之后 5min 永不放弃，Core 恢复后重新启用暂停的工作流；Core→App 改用 `am start-foreground-service`；不新增 JobScheduler/WorkManager，不改变 `mutualKeepAliveEnabled` 语义；单测与 vflow36 证据见 [progress 批次 11](progress.md) |
+
 ## 候选
 
 候选事项尚未建立子 Issue；启动前需在 Issue 中写清权威、迁移清单、删除项、验证证据和防回归门禁。已完成部分标注为对应 PR，不代表整个候选已完成。

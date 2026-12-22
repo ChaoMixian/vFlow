@@ -101,6 +101,16 @@ VFlowCore Master (127.0.0.1:19999 或 Unix socket)
 
 `CoreManager` 是设计上的逻辑权威，但启动入口仍包括 `CoreManagementService`、`VFlowCoreBridge.connect()`、`TriggerService` 的 Core Watcher 和 UI 操作；保活还包括 Core 监控 App 进程与 App 监控 Core 进程。治理目标是收敛入口和双向保活，实施前需产品决策。
 
+保活审计 [#208](https://github.com/Chaomixian/vFlow/issues/208) 后，批次 [#209](https://github.com/Chaomixian/vFlow/issues/209) 先补齐增量恢复，不移除双向保活、无障碍守护、前台服务或 Shizuku 快速路径：
+
+- `BootReceiver` 在 `BOOT_COMPLETED` 与 `MY_PACKAGE_REPLACED` 后恢复 `TriggerService`；无障碍守护开关开启时以幂等前台服务启动 `PermissionGuardianService`，Core 自动启动失败只记录结构化日志/现有通知，不使接收器崩溃。
+- App→Core（`TriggerService`）与 Core→App（`VFlowCore`）两个 watcher 共用 `KeepAliveRetryPolicy`：前 10 次失败每 30 秒重试，之后每 5 分钟持续重试，不再因 10 次失败永久放弃。
+- Core→App watcher 使用 `am start-foreground-service` 拉起 `TriggerService`，避免 Android 12+ 把普通后台服务启动判为后台限制。
+- App 侧仍会在 Core 长期不可用时暂停依赖 Core 的工作流；Core 恢复后重新启用并装载这些工作流。
+- `mutualKeepAliveEnabled` 语义保持现状：只控制 App→Core 自动拉起，Core→App 方向仍常开；开关拆分另行排期。
+
+`am force-stop` 会阻止广播与后台启动，属于系统级限制，本批不声称恢复；模拟器证据不能替代 OEM 真机对冻结/清理策略的验证。
+
 ## 当前权威实现
 
 | 能力 | 权威实现 | 约束 |
