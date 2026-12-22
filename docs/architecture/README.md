@@ -3,12 +3,15 @@
 本文是 vFlow 的架构治理入口，用于记录当前权威实现、依赖方向、状态所有权、已知熵源和可执行约束。治理跟踪 Issue：[#171](https://github.com/Chaomixian/vFlow/issues/171)。
 
 - 基线审计提交：[`43cc2990`](https://github.com/Chaomixian/vFlow/commit/43cc2990175f935a63e08cbb709d05d4bbd5210a)
-- 本文核实基准：[`a35bbe3a`](https://github.com/Chaomixian/vFlow/commit/a35bbe3a2c907a5093ed689443459591830bb282)（`origin/master`）
+- 本文核实基准：[`45bdfe53`](https://github.com/Chaomixian/vFlow/commit/45bdfe53738fd43ebe02cd576cf2ef69473bdb82)（`origin/master`）
 
 ## 文档索引
 
 - [进度与批次](progress.md)：每批 Issue、PR、commit、验证证据和状态。
 - [ADR-0001](ADR-0001-workflow-repository.md)：WorkflowRepository 作为工作流持久化唯一权威。
+- [ADR-0002](ADR-0002-execution-session.md)：Execution API 以 ExecutionInstance 为唯一执行句柄。
+- [ADR-0003](ADR-0003-core-transport.md)：Core 仅监听 loopback TCP，并以 Unix domain socket 为默认本地通道。
+- [ADR-0004](ADR-0004-external-module-id-conflicts.md)：外部模块 ID 重复即拒绝注册。
 - [任务池](task-pool.md)：已完成、进行中、候选和待决策事项。
 
 ## 架构地图
