@@ -3,7 +3,7 @@
 本文是 vFlow 的架构治理入口，用于记录当前权威实现、依赖方向、状态所有权、已知熵源和可执行约束。治理跟踪 Issue：[#171](https://github.com/Chaomixian/vFlow/issues/171)。
 
 - 基线审计提交：[`43cc2990`](https://github.com/Chaomixian/vFlow/commit/43cc2990175f935a63e08cbb709d05d4bbd5210a)
-- 本文核实基准：[`41c8a1cc`](https://github.com/Chaomixian/vFlow/commit/41c8a1ccb8e6b4084c82aac6b570aee42fe7649b)（`origin/master`）
+- 本文核实基准：[`39e2a862`](https://github.com/Chaomixian/vFlow/commit/39e2a86241a79786b2d3e855f373c005c9222e23)（`origin/master`）
 
 ## 文档索引
 
@@ -84,7 +84,7 @@ VFlowCore Master (127.0.0.1:19999 或 Unix socket)
 | 磁贴映射持久化 | `JsonPrefsListStore` | `vflow_tiles` / `tile_list` 的唯一读写实现；`TileManager` 保留索引覆盖与补空逻辑 |
 | 执行运行时状态 | `WorkflowExecutor` | 持有运行实例、`instanceId`、取消句柄、终态和实时日志文件 |
 | 执行事件 | `ExecutionStateBus` | 广播运行、完成、取消、失败状态；不持久化 |
-| HTTP 执行记录 | `ExecutionManager` | `executionId` 直接使用 `ExecutionInstance.instanceId`，状态与取消由执行器投影；日志和详细输出在阶段 B 接入 |
+| HTTP 执行记录 | `ExecutionManager` | `executionId` 直接使用 `ExecutionInstance.instanceId`，状态与取消由执行器投影；日志、错误摘要与 `currentStep` 由阶段 B 投影，`outputs`/`variables` 仍为空对象并标注废弃 |
 | Core 逻辑生命周期 | `CoreManager` | 目标权威；负责状态机、健康检查和自动重启 |
 | Core 进程启动 | `CoreLauncher` | 部署 dex、启动进程、停止进程 |
 | Core 服务入口 | `CoreManagementService` | Intent 外壳；调用 `CoreLauncher` 或 `CoreManager` |
@@ -95,7 +95,7 @@ VFlowCore Master (127.0.0.1:19999 或 Unix socket)
 
 ### 执行状态现状
 
-`WorkflowExecutor` 是运行实例的权威。阶段 A 后 API 层 `ExecutionManager` 的 `executionId` 直接使用 `ExecutionInstance.instanceId`，终态和取消由执行器投影，不再维护影子状态。剩余工作是阶段 B 接入实例日志与 `ExecutionDetail` 投影、阶段 C 清理 `async=false` 兼容垫片；候选方案见 [任务池](task-pool.md)。
+`WorkflowExecutor` 是运行实例的权威。阶段 A 后 API 层 `ExecutionManager` 的 `executionId` 直接使用 `ExecutionInstance.instanceId`，终态和取消由执行器投影，不再维护影子状态；阶段 B 已接入实例日志与 `ExecutionDetail` 投影，阶段 C 已让所有执行始终异步并清理 `async=false` 兼容垫片。剩余工作是把日志行结构化为可判定 `stepIndex`/`moduleId`、补充 `outputs`/`variables` 来源；候选方案见 [任务池](task-pool.md)。
 
 ### Core 生命周期现状
 
@@ -141,9 +141,9 @@ VFlowCore Master (127.0.0.1:19999 或 Unix socket)
 
 ## 已记录熵源
 
-1. **执行权威分裂**：`WorkflowExecutor`、`ExecutionStateBus`、`ExecutionManager` 仍各自持有部分执行状态；阶段 A 已统一 `instanceId`/`executionId`、终态和取消，日志与详细输出投影仍待阶段 B/C 收敛。
+1. **执行权威分裂**：`WorkflowExecutor`、`ExecutionStateBus`、`ExecutionManager` 仍各自持有部分执行状态；阶段 A 已统一 `instanceId`/`executionId`、终态和取消，阶段 B/C 已接入日志、错误摘要并废弃 `async=false` 兼容垫片；日志行仍未结构化出可判定 `stepIndex`/`moduleId`。
 2. **Core 多入口与双向保活**：`CoreManager`、`CoreLauncher`、`CoreManagementService`、`VFlowCoreBridge`、`TriggerService` 均可触达启动；Core 守护 App，App 守护 Core，缺少单点仲裁。
-3. **双注册表**：`ModuleRegistry` 与 `TriggerHandlerRegistry` 仍分别手写触发器 ID；阶段 1 已让模块重复 ID 拒绝注册并保留原实例，外部 provider 先到先得，阶段 2 UI 呈现仍未实施。
+3. **双注册表**：`ModuleRegistry` 与 `TriggerHandlerRegistry` 仍分别手写触发器 ID；阶段 1/2 已让模块重复 ID 拒绝注册并保留原实例，外部 provider 先到先得，被拒模块在 Local Modules 与工作流编辑器可见；真实 provider APK 冲突安装仍待补验。
 4. **手写协议字符串**：`target`、`method`、字段名分散在 App 与 Core；路由表、桥接器和 Wrapper 之间没有共享 schema 或常量。
 5. **TCP 认证边界不可见**：Core Master 曾默认绑定 `0.0.0.0:19999`，阶段 1 已收紧为 `127.0.0.1`（[ADR-0003](ADR-0003-core-transport.md)）；协议仍是明文 JSON，无 Token/握手认证，App HTTP API 的 Token 认证不保护 Core Socket。
 
@@ -153,7 +153,7 @@ VFlowCore Master (127.0.0.1:19999 或 Unix socket)
 
 - 每类状态只能有一个所有者；其他组件查询或订阅，不复制权威状态。
 - 新状态必须先写清所有者、生命周期、持久化方式和失效策略。
-- 现有反例：`WorkflowRepository` 已拥有工作流定义；`ExecutionManager` 的阶段 A 已投影执行实例，但日志与详细输出仍待阶段 B/C 收敛。
+- 现有反例：`WorkflowRepository` 已拥有工作流定义；`ExecutionManager` 的阶段 A 已投影执行实例，阶段 B/C 已接入日志与错误摘要，但日志仍未结构化出可判定 `stepIndex`/`moduleId`。
 
 ### 2. Canonical Implementation
 
@@ -198,8 +198,12 @@ VFlowCore Master (127.0.0.1:19999 或 Unix socket)
 `FolderManager.kt`、`TileManager.kt`，禁止其直接出现 `vflow_folders`、`vflow_tiles` 字面量或
 `TypeToken<List<` 列表解析；这两个 Manager 必须经 `JsonPrefsListStore` 访问列表偏好。
 
+`app/src/test/java/com/chaomixian/vflow/core/CoreUiDependencyGateTest.kt` 扫描
+`core/logging`、`core/telemetry`，禁止 `import com.chaomixian.vflow.ui.`；其余 core 包尚未纳入。
+
 已知范围限制：
 
-- 只检查 `app` 生产源码，不检查 `core/`、测试、资源或反射访问。
+- 工作流/列表门禁只检查 `app` 生产源码；Core 依赖门禁只覆盖 `core/logging`、`core/telemetry`。
 - 工作流门禁只匹配 `vflow_workflows`，不匹配 `workflow_list`。
+- `core/workflow/module/system/DoNotDisturbModule` 仍引用 `MainActivity`，尚未迁入 Core 依赖门禁。
 - 新增同类门禁必须同步扩大检查面，而不是替代本测试。

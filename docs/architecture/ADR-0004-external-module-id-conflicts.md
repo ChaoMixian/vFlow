@@ -125,6 +125,14 @@ Issue #191 已决定：内建继续 fail-fast，外部模块与内建或彼此�
 - 验证：`:app:testDebugUnitTest` 794 项、0 失败（新增 6 项）；`:app:assembleDebug` 通过；vflow36 冷启动后 Local Modules 显示 Built-in Modules (190)，动作选择器打开无崩溃，crash buffer 为空。
 - 未验证：未安装两个外部 provider APK，双 APK 同 ID 冲突、provider 排序的实际设备表现与冲突诊断 UI 留待阶段 2/手工验收。回滚时还原本阶段提交即可，不涉及持久化数据迁移。
 
+### 2026-12-22：阶段 2 完成（[#196](https://github.com/Chaomixian/vFlow/issues/196)，PR [#222](https://github.com/Chaomixian/vFlow/pull/222)）
+
+- 新增 `RejectedModuleFormatter` / `RejectedModuleDisplay`，把 `RejectedModule` 归类为内建冲突、provider 冲突与未知冲突。
+- Local Modules 新增只读「被拒绝的外部模块」区块，仅在 `getRejectedModules()` 非空时显示 moduleId、provider 包名/类名、冲突原因、现有来源/现有 provider；无强行覆盖入口，进入页面时刷新外部模块状态。
+- 新增 `MissingModuleNotice` / `MissingModuleNoticeFormatter`：工作流编辑器不再自动删除未知模块，顶部显示缺失/被拒模块横幅，步骤卡片显示「模块不可用」及原因，步骤保留并可手动删除。
+- 验证：`TZ=UTC ./gradlew :app:testDebugUnitTest --no-daemon --console=plain -q` 842 项、0 失败；`:app:assembleDebug` 通过；emulator-5554 Local Modules 显示 Built-in Modules (190)，注入含 `com.example.missing.module` 的临时工作流后横幅与不可用步骤卡片显示且后续 Delay 步骤保留，crash buffer 无应用崩溃。
+- 未验证：环境无真实外部 provider APK，真实冲突安装与被拒模块区块的设备显示仍待复验。
+
 ## References
 
 - `app/src/main/java/com/chaomixian/vflow/core/workflow/module/ModuleRegistry.kt`
