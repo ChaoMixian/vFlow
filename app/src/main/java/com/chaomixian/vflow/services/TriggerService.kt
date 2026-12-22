@@ -31,7 +31,7 @@ import com.chaomixian.vflow.core.workflow.module.triggers.handlers.TriggerHandle
 import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.extension.ExternalModuleManager
 import com.chaomixian.vflow.permissions.PermissionManager
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

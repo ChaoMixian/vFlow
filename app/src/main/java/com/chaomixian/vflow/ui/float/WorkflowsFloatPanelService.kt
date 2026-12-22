@@ -28,7 +28,7 @@ import com.chaomixian.vflow.core.execution.WorkflowExecutor
 import com.chaomixian.vflow.core.locale.LocaleManager
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.model.Workflow
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.common.ThemeUtils
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.progressindicator.CircularProgressIndicator

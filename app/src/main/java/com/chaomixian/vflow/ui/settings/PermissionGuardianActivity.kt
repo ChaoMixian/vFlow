@@ -31,7 +31,7 @@ import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.services.AccessibilityKeepAliveManager
 import com.chaomixian.vflow.services.PermissionGuardianService
 import com.chaomixian.vflow.services.ShellManager
-import com.chaomixian.vflow.ui.common.AppearanceManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.common.VFlowTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

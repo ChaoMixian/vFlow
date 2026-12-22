@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import com.chaomixian.vflow.core.locale.LocaleManager
+import com.chaomixian.vflow.data.settings.AppearanceManager
 
 // 文件：BaseActivity.kt
 // 描述：应用中所有 Activity 的基类，提供通用功能如动态主题应用和语言切换。

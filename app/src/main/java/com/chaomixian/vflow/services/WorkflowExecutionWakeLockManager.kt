@@ -2,7 +2,7 @@ package com.chaomixian.vflow.services
 
 import android.content.Context
 import android.os.PowerManager
-import com.chaomixian.vflow.ui.common.OverlayUiPreferences
+import com.chaomixian.vflow.data.settings.OverlayUiPreferences
 import java.util.concurrent.ConcurrentHashMap
 
 object WorkflowExecutionWakeLockManager {
