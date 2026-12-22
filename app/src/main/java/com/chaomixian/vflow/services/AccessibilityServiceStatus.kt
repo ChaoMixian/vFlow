@@ -3,7 +3,7 @@ package com.chaomixian.vflow.services
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
-import com.chaomixian.vflow.ui.viewmodel.SettingsViewModel
+import com.chaomixian.vflow.data.settings.AppSettings
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 
 object AccessibilityServiceStatus {
@@ -17,8 +17,7 @@ object AccessibilityServiceStatus {
     }
 
     fun getServiceId(context: Context): String {
-        val prefs = context.getSharedPreferences(SettingsViewModel.PREFS_NAME, Context.MODE_PRIVATE)
-        val disguised = prefs.getBoolean(SettingsViewModel.KEY_ACCESSIBILITY_DISGUISE, false)
+        val disguised = AppSettings.from(context).accessibilityDisguiseEnabled()
         return if (disguised) getDisguisedServiceId(context) else getOriginalServiceId(context)
     }
 

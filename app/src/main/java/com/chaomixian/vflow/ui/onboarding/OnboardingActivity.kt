@@ -523,7 +523,6 @@ fun OnboardingPageContent(
 @Composable
 fun ShellConfigPage(onStateChanged: (Boolean, suspend () -> Unit) -> Unit) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE) }
 
     // 在 Composable 上下文中预先获取字符串
     val shizukuNotRunningMsg = stringResource(R.string.onboarding_shizuku_not_running)
@@ -535,11 +534,10 @@ fun ShellConfigPage(onStateChanged: (Boolean, suspend () -> Unit) -> Unit) {
     var forceKeepAlive by remember { mutableStateOf(false) }
 
     suspend fun persistSelection() {
-        AppSettings.from(context).setShellMode(AppSettings.shellModeFromPreference(selectedMode))
-        prefs.edit {
-            putBoolean("autoEnableAccessibility", autoEnableAcc)
-            putBoolean("forceKeepAliveEnabled", forceKeepAlive)
-        }
+        val appSettings = AppSettings.from(context)
+        appSettings.setShellMode(AppSettings.shellModeFromPreference(selectedMode))
+        appSettings.setAutoEnableAccessibility(autoEnableAcc)
+        appSettings.setForceKeepAliveEnabled(forceKeepAlive)
         if (isVerified) {
             if (autoEnableAcc) {
                 ShellManager.enableAccessibilityService(context)

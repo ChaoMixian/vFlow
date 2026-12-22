@@ -10,6 +10,7 @@ import android.view.View
 import android.view.WindowManager
 import android.accessibilityservice.AccessibilityService as AndroidAccessibilityService
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.data.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,9 +20,6 @@ import java.util.WeakHashMap
 object AccessibilityKeepAliveManager {
 
     private const val TAG = "AccessibilityKeepAlive"
-    private const val PREFS_NAME = "vFlowPrefs"
-    private const val PREF_FORCE_KEEP_ALIVE = "forceKeepAliveEnabled"
-    private const val PREF_ACCESSIBILITY_GUARD = "accessibilityGuardEnabled"
     private const val QUICK_SETTINGS_RECOVERY_INTERVAL_MS = 3000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -91,13 +89,11 @@ object AccessibilityKeepAliveManager {
     }
 
     private fun isOverlayKeepAliveEnabled(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(PREF_ACCESSIBILITY_GUARD, false)
+        return AppSettings.from(context).accessibilityGuardEnabled()
     }
 
     private fun shouldAttemptQuickSettingsRecovery(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(PREF_FORCE_KEEP_ALIVE, false)
+        return AppSettings.from(context).forceKeepAliveEnabled()
     }
 
     private fun ensureTriggerServiceRunning(context: Context) {

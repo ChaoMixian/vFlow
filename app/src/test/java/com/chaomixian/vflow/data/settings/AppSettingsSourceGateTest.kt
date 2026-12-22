@@ -17,6 +17,14 @@ class AppSettingsSourceGateTest {
         "mutual_keep_alive_enabled",
     )
 
+    private val booleanSettingsKeys = listOf(
+        "accessibilityDisguiseEnabled",
+        "accessibilityGuardEnabled",
+        "autoEnableAccessibility",
+        "core_auto_start_enabled",
+        "forceKeepAliveEnabled",
+    )
+
     @Test
     fun `settings keys only appear in AppSettings`() {
         val mainSources = File(projectRoot(), "app/src/main/java")
@@ -33,6 +41,26 @@ class AppSettingsSourceGateTest {
             .toList()
 
         assertTrue("Settings key literals leaked outside AppSettings.kt: $offenders", offenders.isEmpty())
+    }
+
+    @Test
+    fun `boolean settings keys only appear in AppSettings per key`() {
+        val mainSources = File(projectRoot(), "app/src/main/java")
+        assertTrue("Missing app sources: $mainSources", mainSources.isDirectory)
+
+        booleanSettingsKeys.forEach { key ->
+            val offenders = mainSources.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .filter { it.name != "AppSettings.kt" }
+                .filter { file -> file.readText().contains("\"$key\"") }
+                .map { it.relativeTo(mainSources).path }
+                .toList()
+
+            assertTrue(
+                "Boolean settings key literal \"$key\" leaked outside AppSettings.kt: $offenders",
+                offenders.isEmpty()
+            )
+        }
     }
 
     @Test
@@ -63,6 +91,16 @@ class AppSettingsSourceGateTest {
             "getString(\"default_shell_mode\"",
             "getString(\"preferred_core_launch_mode\"",
             "getBoolean(\"mutual_keep_alive_enabled\"",
+            "getBoolean(\"accessibilityDisguiseEnabled\"",
+            "getBoolean(\"accessibilityGuardEnabled\"",
+            "getBoolean(\"autoEnableAccessibility\"",
+            "getBoolean(\"core_auto_start_enabled\"",
+            "getBoolean(\"forceKeepAliveEnabled\"",
+            "putBoolean(\"accessibilityDisguiseEnabled\"",
+            "putBoolean(\"accessibilityGuardEnabled\"",
+            "putBoolean(\"autoEnableAccessibility\"",
+            "putBoolean(\"core_auto_start_enabled\"",
+            "putBoolean(\"forceKeepAliveEnabled\"",
         )
 
         val offenders = mainSources.walkTopDown()
@@ -76,6 +114,23 @@ class AppSettingsSourceGateTest {
             .toList()
 
         assertFalse("Direct settings parsing remains: $offenders", offenders.isNotEmpty())
+    }
+
+    @Test
+    fun `services do not import ui viewmodel`() {
+        val servicesSources = File(
+            projectRoot(),
+            "app/src/main/java/com/chaomixian/vflow/services"
+        )
+        assertTrue("Missing services sources: $servicesSources", servicesSources.isDirectory)
+
+        val offenders = servicesSources.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .filter { it.readText().contains("import com.chaomixian.vflow.ui.viewmodel") }
+            .map { it.name }
+            .toList()
+
+        assertTrue("services must not depend on ui.viewmodel: $offenders", offenders.isEmpty())
     }
 
     private fun readMainSource(relativePath: String): String {

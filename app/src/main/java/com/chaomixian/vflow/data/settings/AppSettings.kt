@@ -54,12 +54,52 @@ class AppSettings(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_MUTUAL_KEEP_ALIVE_ENABLED, enabled).apply()
     }
 
+    fun accessibilityDisguiseEnabled(): Boolean =
+        prefs.getBoolean(KEY_ACCESSIBILITY_DISGUISE_ENABLED, false)
+
+    fun setAccessibilityDisguiseEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ACCESSIBILITY_DISGUISE_ENABLED, enabled).apply()
+    }
+
+    fun accessibilityGuardEnabled(): Boolean =
+        prefs.getBoolean(KEY_ACCESSIBILITY_GUARD_ENABLED, false)
+
+    fun setAccessibilityGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ACCESSIBILITY_GUARD_ENABLED, enabled).apply()
+    }
+
+    fun autoEnableAccessibility(): Boolean =
+        prefs.getBoolean(KEY_AUTO_ENABLE_ACCESSIBILITY, false)
+
+    fun setAutoEnableAccessibility(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_ENABLE_ACCESSIBILITY, enabled).apply()
+    }
+
+    fun coreAutoStartEnabled(): Boolean =
+        prefs.getBoolean(KEY_CORE_AUTO_START_ENABLED, false)
+
+    fun setCoreAutoStartEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CORE_AUTO_START_ENABLED, enabled).apply()
+    }
+
+    fun forceKeepAliveEnabled(): Boolean =
+        prefs.getBoolean(KEY_FORCE_KEEP_ALIVE_ENABLED, false)
+
+    fun setForceKeepAliveEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FORCE_KEEP_ALIVE_ENABLED, enabled).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "vFlowPrefs"
 
         internal const val KEY_PREFERRED_CORE_LAUNCH_MODE = "preferred_core_launch_mode"
         internal const val KEY_DEFAULT_SHELL_MODE = "default_shell_mode"
         internal const val KEY_MUTUAL_KEEP_ALIVE_ENABLED = "mutual_keep_alive_enabled"
+        internal const val KEY_ACCESSIBILITY_DISGUISE_ENABLED = "accessibilityDisguiseEnabled"
+        internal const val KEY_ACCESSIBILITY_GUARD_ENABLED = "accessibilityGuardEnabled"
+        internal const val KEY_AUTO_ENABLE_ACCESSIBILITY = "autoEnableAccessibility"
+        internal const val KEY_CORE_AUTO_START_ENABLED = "core_auto_start_enabled"
+        internal const val KEY_FORCE_KEEP_ALIVE_ENABLED = "forceKeepAliveEnabled"
 
         fun from(context: Context): AppSettings =
             AppSettings(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))

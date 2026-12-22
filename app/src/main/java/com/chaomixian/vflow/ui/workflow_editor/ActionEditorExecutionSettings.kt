@@ -1,8 +1,8 @@
 package com.chaomixian.vflow.ui.workflow_editor
 
 import android.content.Context
-import com.chaomixian.vflow.ui.viewmodel.SettingsViewModel
 import com.chaomixian.vflow.core.workflow.model.ActionStepExecutionSettings
+import com.chaomixian.vflow.data.settings.AppSettings
 
 internal fun ActionEditorSessionState.getExecutionSettings(): ActionStepExecutionSettings {
     return ActionStepExecutionSettings.fromParameters(asMap())
@@ -21,7 +21,7 @@ internal fun ActionEditorSessionState.setExecutionSettings(settings: ActionStepE
 }
 
 internal fun ActionEditorSessionState.applyDefaultExecutionSettings(context: Context) {
-    val prefs = context.getSharedPreferences(SettingsViewModel.PREFS_NAME, Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(AppSettings.PREFS_NAME, Context.MODE_PRIVATE)
     val policy = prefs.getString(
         "defaultErrorPolicy",
         ActionStepExecutionSettings.POLICY_STOP
