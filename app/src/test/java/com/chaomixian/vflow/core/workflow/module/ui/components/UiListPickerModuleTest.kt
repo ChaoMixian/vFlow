@@ -17,14 +17,12 @@ class UiListPickerModuleTest {
     private val module = UiListPickerModule()
 
     @Test
-    fun `module id is the documented vflow ui component listpicker id`() {
+    fun `module metadata declares the documented id category and localized label`() {
         assertEquals("vflow.ui.component.listpicker", module.id)
-    }
-
-    @Test
-    fun `module category is UI components`() {
         assertEquals("UI 组件", module.metadata.category)
         assertEquals("ui", module.metadata.categoryId)
+        assertEquals("列表选择", module.metadata.name)
+        assertTrue(module.metadata.description.isNotEmpty())
     }
 
     @Test
@@ -37,15 +35,19 @@ class UiListPickerModuleTest {
     }
 
     @Test
-    fun `parseOptions splits on newline and trims whitespace`() {
-        val parsed = UiListPickerModule.parseOptions("  Apple \n Banana\nCherry  ")
-        assertEquals(listOf("Apple", "Banana", "Cherry"), parsed)
-    }
-
-    @Test
-    fun `parseOptions ignores empty lines`() {
-        val parsed = UiListPickerModule.parseOptions("Apple\n\n\nBanana\n   \nCherry\n")
-        assertEquals(listOf("Apple", "Banana", "Cherry"), parsed)
+    fun `parseOptions splits trims ignores blank lines and preserves internal spaces`() {
+        assertEquals(
+            listOf("Apple", "Banana", "Cherry"),
+            UiListPickerModule.parseOptions("  Apple \n Banana\nCherry  ")
+        )
+        assertEquals(
+            listOf("Apple", "Banana", "Cherry"),
+            UiListPickerModule.parseOptions("Apple\n\n\nBanana\n   \nCherry\n")
+        )
+        assertEquals(
+            listOf("Hello World", "Foo Bar"),
+            UiListPickerModule.parseOptions("Hello World\nFoo Bar")
+        )
     }
 
     @Test
@@ -61,16 +63,4 @@ class UiListPickerModuleTest {
         assertEquals(listOf("Apple", "Banana", "Cherry"), parsed)
     }
 
-    @Test
-    fun `parseOptions preserves internal spaces`() {
-        val parsed = UiListPickerModule.parseOptions("Hello World\nFoo Bar")
-        assertEquals(listOf("Hello World", "Foo Bar"), parsed)
-    }
-
-    @Test
-    fun `metadata name fallback is the localized Chinese label`() {
-        // 当 R.string 资源不可用时，模块应仍能 fallback 到写死的字符串
-        assertEquals("列表选择", module.metadata.name)
-        assertTrue(module.metadata.description.isNotEmpty())
-    }
 }

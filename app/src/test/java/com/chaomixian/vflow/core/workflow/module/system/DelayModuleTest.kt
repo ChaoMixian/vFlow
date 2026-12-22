@@ -59,10 +59,10 @@ class DelayModuleTest {
     }
 
     @Test
-    fun validate_rejectsNegativeRandomMaxOffset() {
+    fun randomOffsetParametersAreValidatedAndExecuted() = runBlocking {
         val module = DelayModule()
 
-        val result = module.validate(
+        val invalid = module.validate(
             ActionStep(
                 moduleId = module.id,
                 parameters = mapOf(
@@ -74,12 +74,7 @@ class DelayModuleTest {
             emptyList()
         )
 
-        assertFalse(result.isValid)
-    }
-
-    @Test
-    fun execute_acceptsRandomOffsetParameters() = runBlocking {
-        val module = DelayModule()
+        assertFalse(invalid.isValid)
 
         val context = ExecutionContext(
             applicationContext = ContextWrapper(null),

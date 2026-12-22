@@ -23,74 +23,47 @@ class RootAvailabilityProbeTest {
     }
 
     @Test
-    fun `cache is empty until a probe result is recorded`() {
-        val cache = cache()
+    fun `cache tracks empty fresh and expired results across ttl`() {
+        val empty = cache()
+        assertNull(empty.cachedValue())
+        assertNull(empty.cachedFreshValue())
+        assertFalse(empty.isFresh())
 
-        assertNull(cache.cachedValue())
-        assertNull(cache.cachedFreshValue())
-        assertFalse(cache.isFresh())
-    }
-
-    @Test
-    fun `fresh results are reused until the ttl expires`() {
-        val cache = cache(ttlMillis = 1_000)
-        cache.record(RootProbeResult(available = false, failure = RootFailureKind.SU_NOT_EXECUTABLE))
-
-        assertFalse(cache.cachedFreshValue() ?: true)
-        assertTrue(cache.isFresh())
-
+        val unavailable = cache(ttlMillis = 1_000)
+        unavailable.record(RootProbeResult(available = false, failure = RootFailureKind.SU_NOT_EXECUTABLE))
+        assertFalse(unavailable.cachedFreshValue() ?: true)
+        assertTrue(unavailable.isFresh())
         advance(999)
-        assertFalse(cache.cachedFreshValue() ?: true)
-        assertTrue(cache.isFresh())
-
+        assertFalse(unavailable.cachedFreshValue() ?: true)
+        assertTrue(unavailable.isFresh())
         advance(1)
-        assertNull(cache.cachedFreshValue())
-        assertFalse(cache.isFresh())
-        assertFalse(cache.cachedValue() ?: true)
-    }
+        assertNull(unavailable.cachedFreshValue())
+        assertFalse(unavailable.isFresh())
+        assertFalse(unavailable.cachedValue() ?: true)
 
-    @Test
-    fun `available results are cached as well`() {
-        val cache = cache(ttlMillis = 1_000)
-        cache.record(RootProbeResult(available = true))
-
-        assertTrue(cache.cachedFreshValue() ?: false)
+        val available = cache(ttlMillis = 1_000)
+        available.record(RootProbeResult(available = true))
+        assertTrue(available.cachedFreshValue() ?: false)
         advance(1_001)
-        assertNull(cache.cachedFreshValue())
-        assertTrue(cache.cachedValue() ?: false)
+        assertNull(available.cachedFreshValue())
+        assertTrue(available.cachedValue() ?: false)
     }
 
     @Test
-    fun `repeated identical failures are logged only once`() {
-        val cache = cache()
-        val result = RootProbeResult(available = false, failure = RootFailureKind.SU_NOT_EXECUTABLE)
-
-        assertTrue(cache.record(result))
-        assertFalse(cache.record(result))
-        assertFalse(cache.record(result.copy(detail = "different detail")))
-    }
-
-    @Test
-    fun `a different failure kind is logged again`() {
-        val cache = cache()
-
-        assertTrue(cache.record(RootProbeResult(false, RootFailureKind.SU_NOT_EXECUTABLE)))
-        assertTrue(cache.record(RootProbeResult(false, RootFailureKind.TIMED_OUT)))
-    }
-
-    @Test
-    fun `recovery resets failure log suppression`() {
+    fun `failure logging suppresses identical errors but logs new kinds and recovery`() {
         val cache = cache()
         val unavailable = RootProbeResult(false, RootFailureKind.SU_NOT_EXECUTABLE)
 
         assertTrue(cache.record(unavailable))
         assertFalse(cache.record(unavailable))
+        assertFalse(cache.record(unavailable.copy(detail = "different detail")))
+        assertTrue(cache.record(RootProbeResult(false, RootFailureKind.TIMED_OUT)))
         assertFalse(cache.record(RootProbeResult(available = true)))
         assertTrue(cache.record(unavailable))
     }
 
     @Test
-    fun `permission and missing binary errors are classified`() {
+    fun `launch errors are classified as permission missing or unknown`() {
         val notExecutable = classifyRootProbeError(
             IOException("Cannot run program \"su\": error=13, Permission denied")
         )
@@ -104,10 +77,7 @@ class RootAvailabilityProbeTest {
 
         val fileMissing = classifyRootProbeError(FileNotFoundException("su"))
         assertEquals(RootFailureKind.SU_NOT_FOUND, fileMissing.failure)
-    }
 
-    @Test
-    fun `unexpected launch errors fall back to the unknown category`() {
         val result = classifyRootProbeError(IllegalStateException("boom"))
 
         assertEquals(RootFailureKind.UNKNOWN, result.failure)
@@ -115,7 +85,7 @@ class RootAvailabilityProbeTest {
     }
 
     @Test
-    fun `shell results distinguish success timeout and non zero exits`() {
+    fun `shell results distinguish outcomes and failure summaries stay concise`() {
         val success = classifyRootProbeResult(ShellProcessResult("", "", 0))
         assertTrue(success.available)
         assertNull(success.failure)
@@ -130,10 +100,7 @@ class RootAvailabilityProbeTest {
         assertFalse(denied.available)
         assertEquals(RootFailureKind.NON_ZERO_EXIT, denied.failure)
         assertEquals(1, denied.exitCode)
-    }
 
-    @Test
-    fun `failure summaries are concise single lines`() {
         val summary = describeRootProbeFailure(
             RootProbeResult(false, RootFailureKind.SU_NOT_EXECUTABLE)
         )

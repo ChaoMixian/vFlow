@@ -27,10 +27,6 @@ class DoNotDisturbModuleTest {
             ),
             actionInput.options
         )
-    }
-
-    @Test
-    fun `module requires notification policy access`() {
         assertEquals(
             listOf(PermissionManager.NOTIFICATION_POLICY),
             module.requiredPermissions
@@ -38,7 +34,7 @@ class DoNotDisturbModuleTest {
     }
 
     @Test
-    fun `toggle activates vflow rule when current rule state is false`() {
+    fun `toggle flips the vflow rule state`() {
         assertEquals(
             Condition.STATE_TRUE,
             module.resolveTargetState(
@@ -46,10 +42,6 @@ class DoNotDisturbModuleTest {
                 DoNotDisturbModule.ACTION_TOGGLE
             )
         )
-    }
-
-    @Test
-    fun `toggle deactivates vflow rule when current rule state is true`() {
         assertEquals(
             Condition.STATE_FALSE,
             module.resolveTargetState(
@@ -60,7 +52,7 @@ class DoNotDisturbModuleTest {
     }
 
     @Test
-    fun `legacy on action blocks all interruptions`() {
+    fun `legacy on and off actions map to their interruption filters`() {
         assertEquals(
             NotificationManager.INTERRUPTION_FILTER_NONE,
             module.resolveLegacyTargetFilter(
@@ -68,10 +60,6 @@ class DoNotDisturbModuleTest {
                 DoNotDisturbModule.ACTION_ON
             )
         )
-    }
-
-    @Test
-    fun `legacy off action allows all interruptions`() {
         assertEquals(
             NotificationManager.INTERRUPTION_FILTER_ALL,
             module.resolveLegacyTargetFilter(
@@ -82,7 +70,7 @@ class DoNotDisturbModuleTest {
     }
 
     @Test
-    fun `legacy toggle activates dnd from all interruptions`() {
+    fun `legacy toggle flips the interruption filter`() {
         assertEquals(
             NotificationManager.INTERRUPTION_FILTER_NONE,
             module.resolveLegacyTargetFilter(
@@ -90,10 +78,6 @@ class DoNotDisturbModuleTest {
                 DoNotDisturbModule.ACTION_TOGGLE
             )
         )
-    }
-
-    @Test
-    fun `legacy toggle deactivates dnd from blocked interruptions`() {
         assertEquals(
             NotificationManager.INTERRUPTION_FILTER_ALL,
             module.resolveLegacyTargetFilter(

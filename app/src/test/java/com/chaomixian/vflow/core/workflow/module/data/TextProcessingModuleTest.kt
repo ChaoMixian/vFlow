@@ -16,35 +16,29 @@ import java.util.Stack
 class TextProcessingModuleTest {
 
     @Test
-    fun executeRegex_returnsFullMatchWhenGroupIsZero() = runBlocking {
+    fun executeRegex_returnsFullMatchOrSelectedCapturingGroup() = runBlocking {
         val module = TextProcessingModule()
-        val context = createContext(
+        val fullMatch = module.execute(createContext(
             sourceText = "A123B",
             pattern = "A(.*?)B",
             group = 0
+        )) { }
+        assertTrue(fullMatch is ExecutionResult.Success)
+        assertEquals(
+            listOf("A123B"),
+            ((fullMatch as ExecutionResult.Success).outputs["result_list"] as VList).raw.map { it.asString() }
         )
 
-        val result = module.execute(context) { }
-
-        assertTrue(result is ExecutionResult.Success)
-        val output = (result as ExecutionResult.Success).outputs["result_list"] as VList
-        assertEquals(listOf("A123B"), output.raw.map { it.asString() })
-    }
-
-    @Test
-    fun executeRegex_returnsCapturingGroupWhenGroupIsOne() = runBlocking {
-        val module = TextProcessingModule()
-        val context = createContext(
+        val firstGroup = module.execute(createContext(
             sourceText = "A123B",
             pattern = "A(.*?)B",
             group = 1
+        )) { }
+        assertTrue(firstGroup is ExecutionResult.Success)
+        assertEquals(
+            listOf("123"),
+            ((firstGroup as ExecutionResult.Success).outputs["result_list"] as VList).raw.map { it.asString() }
         )
-
-        val result = module.execute(context) { }
-
-        assertTrue(result is ExecutionResult.Success)
-        val output = (result as ExecutionResult.Success).outputs["result_list"] as VList
-        assertEquals(listOf("123"), output.raw.map { it.asString() })
     }
 
     @Test

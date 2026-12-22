@@ -7,24 +7,19 @@ import org.junit.Test
 class ParameterTreeEditorTest {
 
     @Test
-    fun `parse top level path`() {
-        val path = ParamPath.parse("content")
+    fun `parse top level and nested paths`() {
+        val topLevel = ParamPath.parse("content")
+        assertEquals("content", topLevel.rootId)
+        assertTrue(topLevel.segments.isEmpty())
 
-        assertEquals("content", path.rootId)
-        assertTrue(path.segments.isEmpty())
-    }
-
-    @Test
-    fun `parse nested path with index segment`() {
-        val path = ParamPath.parse("items.0.title")
-
-        assertEquals("items", path.rootId)
+        val nested = ParamPath.parse("items.0.title")
+        assertEquals("items", nested.rootId)
         assertEquals(
             listOf(
                 ParamPath.Segment.Index(0),
                 ParamPath.Segment.Key("title")
             ),
-            path.segments
+            nested.segments
         )
     }
 
@@ -43,42 +38,31 @@ class ParameterTreeEditorTest {
     }
 
     @Test
-    fun `set top level value`() {
-        val parameters = mutableMapOf<String, Any?>("content" to "old")
+    fun `set top level and nested map values`() {
+        val topLevel = mutableMapOf<String, Any?>("content" to "old")
+        ParameterTreeEditor(topLevel).set(ParamPath.parse("content"), "new")
+        assertEquals("new", topLevel["content"])
 
-        ParameterTreeEditor(parameters).set(ParamPath.parse("content"), "new")
-
-        assertEquals("new", parameters["content"])
+        val nested = mutableMapOf<String, Any?>()
+        ParameterTreeEditor(nested).set(ParamPath.parse("extras.title"), "hello")
+        assertEquals(mapOf("title" to "hello"), nested["extras"])
     }
 
     @Test
-    fun `set nested map value creates map when missing`() {
-        val parameters = mutableMapOf<String, Any?>()
-
-        ParameterTreeEditor(parameters).set(ParamPath.parse("extras.title"), "hello")
-
-        assertEquals(mapOf("title" to "hello"), parameters["extras"])
-    }
-
-    @Test
-    fun `set nested list value updates existing index`() {
+    fun `set nested list value updates existing index and keeps state on invalid index`() {
         val parameters = mutableMapOf<String, Any?>(
             "items" to mutableListOf("a", "b", "c")
         )
 
         ParameterTreeEditor(parameters).set(ParamPath.parse("items.1"), "x")
-
         assertEquals(listOf("a", "x", "c"), parameters["items"])
-    }
 
-    @Test
-    fun `set nested list value keeps state on invalid index`() {
         val original = listOf("a", "b")
-        val parameters = mutableMapOf<String, Any?>("items" to original)
+        val invalid = mutableMapOf<String, Any?>("items" to original)
 
-        ParameterTreeEditor(parameters).set(ParamPath.parse("items.3"), "x")
+        ParameterTreeEditor(invalid).set(ParamPath.parse("items.3"), "x")
 
-        assertEquals(original, parameters["items"])
+        assertEquals(original, invalid["items"])
     }
 
     @Test
@@ -91,7 +75,7 @@ class ParameterTreeEditorTest {
     }
 
     @Test
-    fun `clear nested map value writes empty string`() {
+    fun `clear nested map and list values writes empty string`() {
         val parameters = mutableMapOf<String, Any?>(
             "extras" to mapOf("title" to "hello", "other" to "keep")
         )
@@ -102,16 +86,13 @@ class ParameterTreeEditorTest {
             mapOf("title" to "", "other" to "keep"),
             parameters["extras"]
         )
-    }
 
-    @Test
-    fun `clear nested list value writes empty string`() {
-        val parameters = mutableMapOf<String, Any?>(
+        val listParameters = mutableMapOf<String, Any?>(
             "items" to mutableListOf("a", "b")
         )
 
-        ParameterTreeEditor(parameters).clear(ParamPath.parse("items.0"), "unused")
+        ParameterTreeEditor(listParameters).clear(ParamPath.parse("items.0"), "unused")
 
-        assertEquals(listOf("", "b"), parameters["items"])
+        assertEquals(listOf("", "b"), listParameters["items"])
     }
 }

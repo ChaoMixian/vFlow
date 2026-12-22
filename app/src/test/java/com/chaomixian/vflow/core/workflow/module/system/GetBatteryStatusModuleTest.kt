@@ -12,33 +12,21 @@ class GetBatteryStatusModuleTest {
     private val module = GetBatteryStatusModule()
 
     @Test
-    fun `readBatteryLevelPercent returns percentage when level and scale are valid`() {
+    fun `readBatteryLevelPercent returns percentage only for a valid scale`() {
         assertEquals(45, module.readBatteryLevelPercent(45, 100))
-    }
-
-    @Test
-    fun `readBatteryLevelPercent returns null when scale is invalid`() {
         assertNull(module.readBatteryLevelPercent(45, 0))
     }
 
     @Test
-    fun `readChargingState returns true for charging and full statuses`() {
+    fun `readChargingState recognizes charging full and discharging statuses`() {
         assertTrue(module.readChargingState(BatteryManager.BATTERY_STATUS_CHARGING))
         assertTrue(module.readChargingState(BatteryManager.BATTERY_STATUS_FULL))
-    }
-
-    @Test
-    fun `readChargingState returns false for non charging status`() {
         assertFalse(module.readChargingState(BatteryManager.BATTERY_STATUS_DISCHARGING))
     }
 
     @Test
-    fun `readTemperatureCelsius converts tenths of celsius`() {
+    fun `readTemperatureCelsius converts valid values and rejects invalid ones`() {
         assertEquals(31.5f, module.readTemperatureCelsius(315))
-    }
-
-    @Test
-    fun `readTemperatureCelsius returns null for invalid value`() {
         assertNull(module.readTemperatureCelsius(-1))
     }
 }

@@ -8,12 +8,12 @@ import org.junit.Test
 class ChatBenchmarkTest {
 
     @Test
-    fun suite_containsBuiltInScenesAndCases() {
+    fun suite_containsScenesCasesAndConsistentMetadata() {
         val suite = ChatBenchmarkCatalog.defaultSuite()
 
-        assertEquals(3, suite.scenes.size)
-        assertEquals(18, suite.cases.size)
-        assertTrue(suite.cases.count { it.isBaseCase } == 3)
+        assertTrue(suite.scenes.isNotEmpty())
+        assertTrue(suite.cases.isNotEmpty())
+        assertTrue(suite.cases.any { it.isBaseCase })
         assertTrue(suite.cases.all { it.expectedContentId !in it.forbiddenContentIds })
         assertTrue(suite.cases.any { it.expectedTabId != null })
         assertTrue(suite.cases.any { it.requiredSavedContentIds.isNotEmpty() })

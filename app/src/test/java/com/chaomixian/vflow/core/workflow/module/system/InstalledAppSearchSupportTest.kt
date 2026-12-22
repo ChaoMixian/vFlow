@@ -64,8 +64,8 @@ class InstalledAppSearchSupportTest {
     }
 
     @Test
-    fun rankCandidates_canMatchActivityClassName() {
-        val matches = InstalledAppSearchSupport.rankCandidates(
+    fun rankCandidates_canMatchActivityClassNameAndDescription() {
+        val activityMatches = InstalledAppSearchSupport.rankCandidates(
             query = "settings panel",
             candidates = listOf(
                 InstalledAppSearchCandidate(
@@ -80,11 +80,8 @@ class InstalledAppSearchSupportTest {
             maxResults = 5,
         )
 
-        assertEquals("com.android.settings", matches.first().candidate.packageName)
-    }
+        assertEquals("com.android.settings", activityMatches.first().candidate.packageName)
 
-    @Test
-    fun rankCandidates_canMatchDescription() {
         val matches = InstalledAppSearchSupport.rankCandidates(
             query = "快捷入口",
             candidates = listOf(
