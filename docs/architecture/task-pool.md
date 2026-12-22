@@ -36,6 +36,7 @@
 | 事项 | Issue / PR | commit | 结果 |
 |------|------------|--------|------|
 | GlobalVariableStore 并发写入统一到 JsonPrefsListStore | [#225](https://github.com/Chaomixian/vFlow/issues/225) / [#227](https://github.com/Chaomixian/vFlow/pull/227) | [`09d705e6`](https://github.com/Chaomixian/vFlow/commit/09d705e6) | 全局变量读写改为 `JsonPrefsListStore` 的 `read`/`update`/`write`，并发 put 不再丢更新；损坏 JSON 由存储层备份最多 3 份；删除手写 Gson/try-catch/`save()` 与 `commit = true`，改为 `apply()`；新增 5 项测试，884 项单测全绿、`assembleDebug` 通过；emulator-5554 创建+读取工作流 `completed`，冷启动后变量仍在，crash buffer 空 |
+| 拆分无障碍保活与权限守护开关 | [#229](https://github.com/Chaomixian/vFlow/issues/229) / [#231](https://github.com/Chaomixian/vFlow/pull/231) | [`a66dd1b8`](https://github.com/Chaomixian/vFlow/commit/a66dd1b8d8d9a320a48fa8ef7b27b2ba32b95275) | `AppSettings` 新增 `permission_guardian_enabled` 与 `accessibility_overlay_keep_alive_enabled`，旧键仅用于迁移读取与回退；overlay/守护调用方拆分；守护页两个独立开关与中/英/日说明；迁移矩阵、新键优先与旧键门禁测试通过；890 项单测全绿、`assembleDebug` 通过；emulator-5554 overlay 随开关出现/消失且冷启动保持；权限守护 UI 因无 Root/Shizuku 禁用，实际授权未验证 |
 
 ## 候选
 
