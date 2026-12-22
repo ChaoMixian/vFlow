@@ -59,6 +59,7 @@ import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.WorkflowVisuals
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.core.workflow.model.Workflow
+import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.permissions.Permission
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.services.ShellManager
@@ -534,8 +535,8 @@ fun ShellConfigPage(onStateChanged: (Boolean, suspend () -> Unit) -> Unit) {
     var forceKeepAlive by remember { mutableStateOf(false) }
 
     suspend fun persistSelection() {
+        AppSettings.from(context).setShellMode(AppSettings.shellModeFromPreference(selectedMode))
         prefs.edit {
-            putString("default_shell_mode", selectedMode)
             putBoolean("autoEnableAccessibility", autoEnableAcc)
             putBoolean("forceKeepAliveEnabled", forceKeepAlive)
         }

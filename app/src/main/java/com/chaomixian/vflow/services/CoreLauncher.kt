@@ -7,6 +7,8 @@ import android.os.Looper
 import android.widget.Toast
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.utils.StorageManager
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.CoreLaunchMode
 import com.chaomixian.vflow.permissions.PermissionManager
 import kotlinx.coroutines.delay
 import java.io.File
@@ -300,9 +302,10 @@ object CoreLauncher {
         if (mode != LaunchMode.AUTO) {
             return mode
         }
-        val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-        val preferredMode = prefs.getString("preferred_core_launch_mode", "shizuku")
-        return if (preferredMode == "root") LaunchMode.ROOT else LaunchMode.SHIZUKU
+        return when (AppSettings.from(context).coreLaunchMode()) {
+            CoreLaunchMode.ROOT -> LaunchMode.ROOT
+            CoreLaunchMode.SHIZUKU -> LaunchMode.SHIZUKU
+        }
     }
 
     private fun LaunchMode.toShellMode(): ShellManager.ShellMode {

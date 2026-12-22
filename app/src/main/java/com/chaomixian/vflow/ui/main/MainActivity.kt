@@ -24,6 +24,7 @@ import com.chaomixian.vflow.core.telemetry.TelemetryManager
 import com.chaomixian.vflow.core.workflow.WorkflowPermissionRecovery
 import com.chaomixian.vflow.core.workflow.module.scripted.ModuleManager
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.TriggerHandlerRegistry
+import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.extension.ExternalModuleManager
 import com.chaomixian.vflow.services.ExecutionNotificationManager
 import com.chaomixian.vflow.services.PermissionGuardianService
@@ -271,7 +272,7 @@ class MainActivity : BaseActivity() {
     private fun checkCoreAutoStart() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val autoStartEnabled = prefs.getBoolean("core_auto_start_enabled", false)
-        val savedMode = prefs.getString("preferred_core_launch_mode", null)
+        val savedMode = AppSettings.from(this).coreLaunchModeOrNull()?.preferenceValue
 
         DebugLogger.d("MainActivity", "checkCoreAutoStart: autoStartEnabled=$autoStartEnabled, savedMode=$savedMode")
 

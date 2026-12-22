@@ -58,6 +58,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.CoreLaunchMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -130,9 +132,10 @@ class CoreManagementActivity : BaseActivity() {
      */
     private suspend fun startServer(): Boolean {
         return withContext(Dispatchers.IO) {
-            val prefs = getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-            val savedMode = prefs.getString("preferred_core_launch_mode", "shizuku")
-            if (VFlowCoreBridge.isUnixSocketEnabled(this@CoreManagementActivity) && savedMode == "shizuku") {
+            val savedMode = AppSettings.from(this@CoreManagementActivity).coreLaunchMode()
+            if (VFlowCoreBridge.isUnixSocketEnabled(this@CoreManagementActivity) &&
+                savedMode == CoreLaunchMode.SHIZUKU
+            ) {
                 DebugLogger.w("CoreManagementActivity", "UNIX 套接字启用时禁止通过 UI 使用 Shizuku 启动")
                 return@withContext false
             }
@@ -341,14 +344,14 @@ private fun CoreManagementScreen(
 
         // 加载保存的偏好设置
         val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-        val savedMode = prefs.getString("preferred_core_launch_mode", "shizuku")
-        selectedLaunchMode = if (savedMode == "root") {
+        val appSettings = AppSettings.from(context)
+        selectedLaunchMode = if (appSettings.coreLaunchMode() == CoreLaunchMode.ROOT) {
             ShellManager.ShellMode.ROOT
         } else {
             ShellManager.ShellMode.SHIZUKU
         }
         autoStartEnabled = prefs.getBoolean("core_auto_start_enabled", false)
-        mutualKeepAliveEnabled = prefs.getBoolean("mutual_keep_alive_enabled", true)
+        mutualKeepAliveEnabled = appSettings.mutualKeepAliveEnabled()
         unixSocketEnabled = VFlowCoreBridge.isUnixSocketEnabled(context)
         if (unixSocketEnabled && selectedLaunchMode == ShellManager.ShellMode.SHIZUKU) {
             selectedLaunchMode = null
@@ -465,8 +468,7 @@ private fun CoreManagementScreen(
                     }
 
                     // 保存偏好设置
-                    val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-                    prefs.edit { putString("preferred_core_launch_mode", "shizuku") }
+                    AppSettings.from(context).setCoreLaunchMode(CoreLaunchMode.SHIZUKU)
                     selectedLaunchMode = ShellManager.ShellMode.SHIZUKU
 
                     statusDetail = context.getString(R.string.status_starting_shizuku)
@@ -505,8 +507,7 @@ private fun CoreManagementScreen(
                     }
 
                     // 保存偏好设置
-                    val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-                    prefs.edit { putString("preferred_core_launch_mode", "root") }
+                    AppSettings.from(context).setCoreLaunchMode(CoreLaunchMode.ROOT)
                     selectedLaunchMode = ShellManager.ShellMode.ROOT
 
                     statusDetail = context.getString(R.string.status_starting_root)
@@ -791,8 +792,7 @@ private fun CoreManagementScreen(
                             checked = mutualKeepAliveEnabled,
                             onCheckedChange = {
                                 mutualKeepAliveEnabled = it
-                                val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-                                prefs.edit { putBoolean("mutual_keep_alive_enabled", it) }
+                                AppSettings.from(context).setMutualKeepAliveEnabled(it)
                                 showToast(
                                     context.getString(
                                         if (it) {

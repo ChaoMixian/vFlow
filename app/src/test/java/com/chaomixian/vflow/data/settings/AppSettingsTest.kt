@@ -1,0 +1,167 @@
+package com.chaomixian.vflow.data.settings
+
+import android.content.SharedPreferences
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.lang.reflect.Proxy
+import java.util.concurrent.ConcurrentHashMap
+
+class AppSettingsTest {
+
+    private val preferences = TestPreferences()
+
+    private fun settings(): AppSettings = AppSettings(preferences.asSharedPreferences())
+
+    @Test
+    fun `defaults are shizuku launch shizuku shell and keep alive enabled`() {
+        val settings = settings()
+
+        assertEquals(CoreLaunchMode.SHIZUKU, settings.coreLaunchMode())
+        assertEquals(ShellPreferenceMode.SHIZUKU, settings.shellMode())
+        assertTrue(settings.mutualKeepAliveEnabled())
+    }
+
+    @Test
+    fun `core launch mode maps every legal value`() {
+        val settings = settings()
+
+        CoreLaunchMode.entries.forEach { mode ->
+            settings.setCoreLaunchMode(mode)
+
+            assertEquals(mode, settings.coreLaunchMode())
+            assertEquals(mode, settings.coreLaunchModeOrNull())
+        }
+    }
+
+    @Test
+    fun `shell mode maps every legal value`() {
+        val settings = settings()
+
+        ShellPreferenceMode.entries.forEach { mode ->
+            settings.setShellMode(mode)
+
+            assertEquals(mode, settings.shellMode())
+        }
+    }
+
+    @Test
+    fun `unknown and empty values fall back to shizuku`() {
+        preferences.putRaw("preferred_core_launch_mode", "unsupported")
+        preferences.putRaw("default_shell_mode", "")
+
+        val settings = settings()
+        assertEquals(CoreLaunchMode.SHIZUKU, settings.coreLaunchMode())
+        assertNull(settings.coreLaunchModeOrNull())
+        assertEquals(ShellPreferenceMode.SHIZUKU, settings.shellMode())
+    }
+
+    @Test
+    fun `core launch mode is null only when the key is absent`() {
+        assertNull(settings().coreLaunchModeOrNull())
+
+        preferences.putRaw("preferred_core_launch_mode", CoreLaunchMode.ROOT.preferenceValue)
+        assertEquals(CoreLaunchMode.ROOT, settings().coreLaunchModeOrNull())
+    }
+
+    @Test
+    fun `written values read back consistently through fresh instances`() {
+        settings().apply {
+            setCoreLaunchMode(CoreLaunchMode.ROOT)
+            setShellMode(ShellPreferenceMode.CORE_ROOT)
+            setMutualKeepAliveEnabled(false)
+        }
+
+        val reloaded = settings()
+        assertEquals(CoreLaunchMode.ROOT, reloaded.coreLaunchMode())
+        assertEquals(ShellPreferenceMode.CORE_ROOT, reloaded.shellMode())
+        assertFalse(reloaded.mutualKeepAliveEnabled())
+    }
+
+    @Test
+    fun `core root shell preference carries root semantics`() {
+        preferences.putRaw("default_shell_mode", ShellPreferenceMode.CORE_ROOT.preferenceValue)
+
+        val shellMode = settings().shellMode()
+        assertEquals(ShellPreferenceMode.CORE_ROOT, shellMode)
+        assertTrue(shellMode == ShellPreferenceMode.ROOT || shellMode == ShellPreferenceMode.CORE_ROOT)
+    }
+
+    private class TestPreferences {
+        private val guard = Any()
+        private val values = ConcurrentHashMap<String, Any>()
+
+        fun putRaw(key: String, value: Any) {
+            synchronized(guard) { values[key] = value }
+        }
+
+        fun asSharedPreferences(): SharedPreferences {
+            return Proxy.newProxyInstance(
+                SharedPreferences::class.java.classLoader,
+                arrayOf(SharedPreferences::class.java)
+            ) { _, method, args ->
+                when (method.name) {
+                    "getString" -> synchronized(guard) {
+                        values[args[0] as String] as? String ?: args[1]
+                    }
+                    "getBoolean" -> synchronized(guard) {
+                        values[args[0] as String] as? Boolean ?: args[1]
+                    }
+                    "edit" -> newEditor()
+                    else -> error("Unexpected SharedPreferences method: ${method.name}")
+                }
+            } as SharedPreferences
+        }
+
+        private fun newEditor(): SharedPreferences.Editor {
+            val pending = linkedMapOf<String, Any?>()
+            return Proxy.newProxyInstance(
+                SharedPreferences.Editor::class.java.classLoader,
+                arrayOf(SharedPreferences.Editor::class.java)
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "putString" -> {
+                        pending[args[0] as String] = args[1] as String
+                        proxy
+                    }
+                    "putBoolean" -> {
+                        pending[args[0] as String] = args[1] as Boolean
+                        proxy
+                    }
+                    "remove" -> {
+                        pending[args[0] as String] = null
+                        proxy
+                    }
+                    "clear" -> {
+                        pending.clear()
+                        synchronized(guard) { values.clear() }
+                        proxy
+                    }
+                    "apply" -> {
+                        publish(pending)
+                        null
+                    }
+                    "commit" -> {
+                        publish(pending)
+                        true
+                    }
+                    else -> error("Unexpected SharedPreferences.Editor method: ${method.name}")
+                }
+            } as SharedPreferences.Editor
+        }
+
+        private fun publish(pending: Map<String, Any?>) {
+            synchronized(guard) {
+                pending.forEach { (key, value) ->
+                    if (value == null) {
+                        values.remove(key)
+                    } else {
+                        values[key] = value
+                    }
+                }
+            }
+        }
+    }
+}

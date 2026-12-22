@@ -7,6 +7,8 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.ShellPreferenceMode
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -529,9 +531,9 @@ object VFlowCoreBridge {
             ExecMode.AUTO -> {
                 // AUTO 模式：读取用户的默认 shell 偏好设置
                 if (context != null) {
-                    val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-                    val defaultShellMode = prefs.getString("default_shell_mode", "shizuku")
-                    defaultShellMode == "root"
+                    val shellMode = AppSettings.from(context).shellMode()
+                    shellMode == ShellPreferenceMode.ROOT ||
+                        shellMode == ShellPreferenceMode.CORE_ROOT
                 } else {
                     // 没有提供 context，回退到当前权限模式
                     privilegeMode == PrivilegeMode.ROOT
