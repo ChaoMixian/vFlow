@@ -25,6 +25,7 @@ import com.chaomixian.vflow.core.workflow.WorkflowPermissionRecovery
 import com.chaomixian.vflow.core.workflow.module.scripted.ModuleManager
 import com.chaomixian.vflow.core.workflow.module.triggers.handlers.TriggerHandlerRegistry
 import com.chaomixian.vflow.data.settings.AppSettings
+import com.chaomixian.vflow.data.settings.PreferenceNames
 import com.chaomixian.vflow.extension.ExternalModuleManager
 import com.chaomixian.vflow.services.ExecutionNotificationManager
 import com.chaomixian.vflow.services.PermissionGuardianService
@@ -49,8 +50,12 @@ import java.util.Locale
  */
 class MainActivity : BaseActivity() {
     companion object {
-        const val PREFS_NAME = "vFlowPrefs"
-        const val LOG_PREFS_NAME = "vFlowLogPrefs"
+        @Deprecated("Use PreferenceNames.APP_PREFS", ReplaceWith("PreferenceNames.APP_PREFS"))
+        const val PREFS_NAME = PreferenceNames.APP_PREFS
+
+        @Deprecated("Use PreferenceNames.LOG_PREFS", ReplaceWith("PreferenceNames.LOG_PREFS"))
+        const val LOG_PREFS_NAME = PreferenceNames.LOG_PREFS
+
         const val KEY_IS_FIRST_RUN = "is_first_run"
         const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
         private const val EXTRA_INITIAL_MAIN_TAB_TAG = "initial_main_tab_tag"
