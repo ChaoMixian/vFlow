@@ -77,7 +77,12 @@ import com.chaomixian.vflow.core.workflow.module.scripted.ScriptedModule
 import com.chaomixian.vflow.data.repository.api.RepositoryApiClient
 import com.chaomixian.vflow.data.repository.model.RepoModule
 import com.chaomixian.vflow.data.repository.model.RepoWorkflow
+import com.chaomixian.vflow.extension.ExternalModuleManager
+import com.chaomixian.vflow.extension.RejectedModuleDisplay
+import com.chaomixian.vflow.extension.RejectedModuleFormatter
 import com.chaomixian.vflow.permissions.Permission
+import com.chaomixian.vflow.ui.common.rejectedModuleExistingSourceText
+import com.chaomixian.vflow.ui.common.rejectedModuleReasonText
 import com.chaomixian.vflow.ui.workflow_list.WorkflowImportHelper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +104,7 @@ private data class RepositoryListState<T>(
 private data class LocalModulesState(
     val userModules: List<ActionModule> = emptyList(),
     val builtInModules: List<ActionModule> = emptyList(),
+    val rejectedModules: List<RejectedModuleDisplay> = emptyList(),
 )
 
 private data class PendingStoreModuleInstall(
@@ -266,11 +272,11 @@ fun RepositoryScreen(
         ) {
             loadModuleStore()
         }
-        if (
-            selectedTab == RepositoryTab.LOCAL_MODULES &&
-            localModulesState.userModules.isEmpty() &&
-            localModulesState.builtInModules.isEmpty()
-        ) {
+        if (selectedTab == RepositoryTab.LOCAL_MODULES) {
+            refreshLocalModules()
+            withContext(Dispatchers.IO) {
+                ExternalModuleManager.loadModules(appContext)
+            }
             refreshLocalModules()
         }
     }
@@ -857,7 +863,11 @@ private fun LocalModulesTab(
             )
         },
     ) {
-        if (state.userModules.isEmpty() && state.builtInModules.isEmpty()) {
+        if (
+            state.userModules.isEmpty() &&
+            state.builtInModules.isEmpty() &&
+            state.rejectedModules.isEmpty()
+        ) {
             RepositoryFeedbackState(
                 text = stringResource(R.string.text_no_modules),
                 contentPadding = contentPadding,
@@ -871,6 +881,20 @@ private fun LocalModulesTab(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            if (state.rejectedModules.isNotEmpty()) {
+                item {
+                    LocalModuleSectionHeader(
+                        title = stringResource(
+                            R.string.header_rejected_modules,
+                            state.rejectedModules.size
+                        )
+                    )
+                }
+                items(state.rejectedModules) { module ->
+                    RejectedModuleCard(module = module)
+                }
+            }
+
             if (state.userModules.isNotEmpty()) {
                 item {
                     LocalModuleSectionHeader(
@@ -1014,6 +1038,72 @@ private fun LocalModuleSectionHeader(
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.primary
     )
+}
+
+@Composable
+private fun RejectedModuleCard(
+    module: RejectedModuleDisplay,
+) {
+    val context = LocalContext.current
+    val existingSource = remember(context, module) {
+        rejectedModuleExistingSourceText(context, module)
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.rounded_info_24),
+                contentDescription = null,
+                modifier = Modifier.padding(top = 4.dp),
+                tint = MaterialTheme.colorScheme.error
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.rejected_module_id, module.moduleId),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = stringResource(R.string.rejected_module_provider, module.providerLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = rejectedModuleReasonText(context, module),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                existingSource?.let { source ->
+                    Text(
+                        text = source,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.rejected_module_read_only_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1485,7 +1575,10 @@ private fun loadLocalModulesState(): LocalModulesState {
     val allModules = ModuleRegistry.getAllModules()
     return LocalModulesState(
         userModules = allModules.filter { it is ScriptedModule },
-        builtInModules = allModules.filter { it !is ScriptedModule }
+        builtInModules = allModules.filter { it !is ScriptedModule },
+        rejectedModules = RejectedModuleFormatter.formatAll(
+            ExternalModuleManager.getRejectedModules()
+        )
     )
 }
 

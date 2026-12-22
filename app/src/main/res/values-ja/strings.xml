@@ -454,6 +454,11 @@
     <string name="editor_toast_block_parts_restored">%d 個の欠落したブロック ステップを回復しました</string>
     <string name="editor_toast_invalid_move">無効な移動</string>
     <string name="editor_toast_unknown_modules_removed">%d 不明なモジュールまたは廃止されたモジュールは自動的に削除されました。</string>
+    <string name="editor_toast_missing_modules_retained">欠落または拒否されたモジュールを参照するステップが %d 個あります。ステップは保持されました。</string>
+    <string name="editor_missing_modules_banner">%1$d 個のステップが欠落または拒否されたモジュールを参照しています。ステップは保持されていますが、編集も実行もできません。</string>
+    <string name="editor_missing_module_title">モジュールを使用できません: %1$s</string>
+    <string name="editor_missing_module_rejected">このモジュールは拒否されました: %1$s</string>
+    <string name="editor_missing_module_not_installed">モジュールがインストールされていないか、削除されています。ステップは保持されています。手動で削除するか、モジュールをインストールしてください。</string>
     <string name="editor_button_stop">停止</string>
     <string name="editor_toast_workflow_saved">ワークフローが保存されました</string>
     <string name="editor_dialog_overwrite_title">既存のステップを上書きしますか?</string>
@@ -499,6 +504,15 @@
     <string name="dialog_install_failed">インストールに失敗しました</string>
     <string name="header_user_modules">ユーザーモジュール (%d)</string>
     <string name="header_builtin_modules">内蔵モジュール (%d)</string>
+    <string name="header_rejected_modules">拒否された外部モジュール (%d)</string>
+    <string name="rejected_module_id">モジュール ID: %1$s</string>
+    <string name="rejected_module_provider">プロバイダー: %1$s</string>
+    <string name="rejected_module_reason_builtin">理由: 内蔵またはローカルモジュールと競合しているため、既存モジュールを保持しました</string>
+    <string name="rejected_module_reason_provider">理由: 別の外部プロバイダーと競合しているため、先に読み込まれたプロバイダーを保持しました</string>
+    <string name="rejected_module_reason_unknown">理由: モジュール ID はすでに使用されています</string>
+    <string name="rejected_module_existing_source">既存のソース: %1$s</string>
+    <string name="rejected_module_existing_provider">既存のプロバイダー: %1$s</string>
+    <string name="rejected_module_read_only_hint">このモジュールは読み込まれていません。ワークフロー内の参照は使用不可として表示されます。ここで強制上書きはできません。</string>
     <string name="text_no_modules">まだモジュールがありません</string>
     <string name="label_module_id">モジュールID</string>
     <string name="label_no_input_params">入力パラメータがありません</string>

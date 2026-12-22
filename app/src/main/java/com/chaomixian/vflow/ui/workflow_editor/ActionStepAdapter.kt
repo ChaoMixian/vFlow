@@ -31,6 +31,7 @@ import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.module.BlockType
 import com.chaomixian.vflow.core.module.ModuleRegistry
 import com.chaomixian.vflow.core.workflow.model.ActionStep
+import com.chaomixian.vflow.ui.common.missingModuleDetailText
 import com.chaomixian.vflow.ui.workflow_editor.pill.ParameterPillSpan
 import com.chaomixian.vflow.ui.workflow_editor.pill.PillTheme
 import com.google.android.material.color.MaterialColors
@@ -42,6 +43,9 @@ class ActionStepAdapter(
     private val displayIndexProvider: (adapterPosition: Int, actualPosition: Int) -> Int = { _, actualPosition -> actualPosition },
     private val getAllSteps: () -> List<ActionStep> = { actionSteps },
     private val getTriggerSteps: () -> List<ActionStep> = { emptyList() },
+    private val missingModuleNoticeProvider: (String) -> MissingModuleNotice = { moduleId ->
+        MissingModuleNoticeFormatter.forModule(moduleId, emptyList())
+    },
     private val isSelectionModeEnabled: () -> Boolean = { false },
     private val isStepSelected: (String) -> Boolean = { false },
     private val onStepSelectionClick: (Int) -> Unit = {},
@@ -150,7 +154,7 @@ class ActionStepAdapter(
         onLongPress: (() -> Unit)? = null
     ) {
         val context = cardView.context
-        val module = ModuleRegistry.getModule(step.moduleId) ?: return
+        val module = ModuleRegistry.getModule(step.moduleId)
         val indentSpace: Space = cardView.findViewById(R.id.indent_space)
         val contentContainer: LinearLayout = cardView.findViewById(R.id.content_container)
         val categoryColorBarContainer: View = cardView.findViewById(R.id.category_color_bar_container)
@@ -161,7 +165,18 @@ class ActionStepAdapter(
         val moreButton: ImageButton = cardView.findViewById(R.id.button_more_action)
 
         indentSpace.layoutParams.width = (indentLevel * 24 * context.resources.displayMetrics.density).toInt()
-        val categoryColor = ContextCompat.getColor(context, PillTheme.getCategoryColor(module.metadata.getResolvedCategoryId()))
+        val categoryColor = if (module != null) {
+            ContextCompat.getColor(
+                context,
+                PillTheme.getCategoryColor(module.metadata.getResolvedCategoryId())
+            )
+        } else {
+            MaterialColors.getColor(
+                context,
+                android.R.attr.colorError,
+                Color.RED
+            )
+        }
         val drawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = (4 * context.resources.displayMetrics.density)
@@ -194,62 +209,71 @@ class ActionStepAdapter(
         }
 
         contentContainer.removeAllViews()
-        val summarySegments = buildSummarySegments(
-            context = context,
-            rawSummary = rawSummary,
-            allSteps = allSteps
-        ).ifEmpty {
-            listOf(module.metadata.getLocalizedName(context) as Any)
-        }
+        if (module == null) {
+            renderMissingModuleNotice(
+                context = context,
+                contentContainer = contentContainer,
+                step = step,
+                prefixText = prefixText
+            )
+        } else {
+            val summarySegments = buildSummarySegments(
+                context = context,
+                rawSummary = rawSummary,
+                allSteps = allSteps
+            ).ifEmpty {
+                listOf(module.metadata.getLocalizedName(context) as Any)
+            }
 
-        var prefixApplied = false
-        summarySegments.forEach { segment ->
-            when (segment) {
-                is CharSequence -> {
-                    val summary = if (!prefixApplied) {
-                        prefixApplied = true
-                        buildStepHeader(context, segment, prefixText)
-                    } else {
-                        segment
+            var prefixApplied = false
+            summarySegments.forEach { segment ->
+                when (segment) {
+                    is CharSequence -> {
+                        val summary = if (!prefixApplied) {
+                            prefixApplied = true
+                            buildStepHeader(context, segment, prefixText)
+                        } else {
+                            segment
+                        }
+                        val headerView = createHeaderRow(
+                            context = context,
+                            summary = summary,
+                            clickTarget = cardView,
+                            onParameterPillClick = onParameterPillClick,
+                            onFallbackClick = onClick
+                        )
+                        contentContainer.addView(headerView)
                     }
-                    val headerView = createHeaderRow(
-                        context = context,
-                        summary = summary,
-                        clickTarget = cardView,
-                        onParameterPillClick = onParameterPillClick,
-                        onFallbackClick = onClick
-                    )
-                    contentContainer.addView(headerView)
-                }
-                is PillUtil.RichTextPill -> {
-                    if (segment.onlyWhenComplex &&
-                        !com.chaomixian.vflow.core.execution.VariableResolver.isComplex(segment.rawText)
-                    ) {
-                        return@forEach
+                    is PillUtil.RichTextPill -> {
+                        if (segment.onlyWhenComplex &&
+                            !com.chaomixian.vflow.core.execution.VariableResolver.isComplex(segment.rawText)
+                        ) {
+                            return@forEach
+                        }
+                        val previewView = PillRenderer.createPreviewTextView(
+                            context = context,
+                            parent = contentContainer,
+                            content = segment.rawText,
+                            allSteps = allSteps,
+                            style = PillRenderer.DisplayStyle.RICH_TEXT
+                        )
+                        contentContainer.addView(previewView)
                     }
-                    val previewView = PillRenderer.createPreviewTextView(
-                        context = context,
-                        parent = contentContainer,
-                        content = segment.rawText,
-                        allSteps = allSteps,
-                        style = PillRenderer.DisplayStyle.RICH_TEXT
-                    )
-                    contentContainer.addView(previewView)
                 }
             }
-        }
 
-        val customPreview = module.uiProvider?.createPreview(context, contentContainer, step, allSteps) { intent, callback ->
-            onStartActivityForResult(actualPosition, intent, callback)
-        }
-        if (customPreview != null) {
-            val layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            layoutParams.topMargin = (8 * context.resources.displayMetrics.density).toInt()
-            customPreview.layoutParams = layoutParams
-            contentContainer.addView(customPreview)
+            val customPreview = module.uiProvider?.createPreview(context, contentContainer, step, allSteps) { intent, callback ->
+                onStartActivityForResult(actualPosition, intent, callback)
+            }
+            if (customPreview != null) {
+                val layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                layoutParams.topMargin = (8 * context.resources.displayMetrics.density).toInt()
+                customPreview.layoutParams = layoutParams
+                contentContainer.addView(customPreview)
+            }
         }
 
         deleteButton.visibility = if (selectionModeEnabled) View.GONE else if (isActionStep && isDeletable) View.GONE else if (isDeletable) View.VISIBLE else View.GONE
@@ -273,6 +297,45 @@ class ActionStepAdapter(
                 onLongPress != null
             }
         }
+    }
+
+    private fun renderMissingModuleNotice(
+        context: Context,
+        contentContainer: LinearLayout,
+        step: ActionStep,
+        prefixText: String?
+    ) {
+        val notice = missingModuleNoticeProvider(step.moduleId)
+        val title = TextView(context).apply {
+            text = context.getString(
+                R.string.editor_missing_module_title,
+                (prefixText.orEmpty() + step.moduleId)
+            )
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+            setTextColor(
+                MaterialColors.getColor(
+                    context,
+                    android.R.attr.colorError,
+                    Color.RED
+                )
+            )
+            includeFontPadding = false
+        }
+        val detail = TextView(context).apply {
+            text = missingModuleDetailText(context, notice)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            setTextColor(
+                MaterialColors.getColor(
+                    context,
+                    com.google.android.material.R.attr.colorOnSurfaceVariant,
+                    Color.GRAY
+                )
+            )
+            val verticalPadding = (4 * context.resources.displayMetrics.density).toInt()
+            setPadding(0, verticalPadding, 0, 0)
+        }
+        contentContainer.addView(title)
+        contentContainer.addView(detail)
     }
 
     private fun buildSummarySegments(
@@ -352,8 +415,8 @@ class ActionStepAdapter(
             triggerContainer.removeAllViews()
             val inflater = LayoutInflater.from(itemView.context)
             triggerSteps.forEachIndexed { index, step ->
-                val module = ModuleRegistry.getModule(step.moduleId) ?: return@forEachIndexed
-                val rawSummary = module.getSummary(itemView.context, step)
+                val module = ModuleRegistry.getModule(step.moduleId)
+                val rawSummary = module?.getSummary(itemView.context, step)
                 val embeddedCard = inflater.inflate(R.layout.item_action_step, triggerContainer, false)
                 bindEmbeddedStepCard(
                     cardView = embeddedCard,
@@ -386,13 +449,15 @@ class ActionStepAdapter(
         private var actionPopupWindow: PopupWindow? = null
 
         fun bind(step: ActionStep, actualPosition: Int, displayIndex: Int, allSteps: List<ActionStep>) {
-            val module = ModuleRegistry.getModule(step.moduleId) ?: return
-            val canDelete = module.blockBehavior.isIndividuallyDeletable ||
+            val module = ModuleRegistry.getModule(step.moduleId)
+            val canDelete = module == null ||
+                module.blockBehavior.isIndividuallyDeletable ||
                 module.blockBehavior.type == BlockType.BLOCK_START ||
                 module.blockBehavior.type == BlockType.NONE
-            val canDuplicate = module.blockBehavior.type != BlockType.BLOCK_END
-            val canRestoreBlock = BlockStructureHelper.getMissingMiddleModuleIds(actionSteps, actualPosition).isNotEmpty()
-            val rawSummary = module.getSummary(context, step)
+            val canDuplicate = module == null || module.blockBehavior.type != BlockType.BLOCK_END
+            val canRestoreBlock = module != null &&
+                BlockStructureHelper.getMissingMiddleModuleIds(actionSteps, actualPosition).isNotEmpty()
+            val rawSummary = module?.getSummary(context, step)
             actionPopupWindow?.dismiss()
             actionPopupWindow = null
 

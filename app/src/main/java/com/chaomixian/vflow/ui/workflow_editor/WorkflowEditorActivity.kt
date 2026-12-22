@@ -24,6 +24,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.PopupMenu
 import android.widget.PopupWindow
+import android.widget.TextView
 import com.chaomixian.vflow.core.locale.toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +55,7 @@ import com.chaomixian.vflow.core.workflow.module.logic.LOOP_PAIRING_ID
 import com.chaomixian.vflow.core.workflow.module.logic.LOOP_START_ID
 import com.chaomixian.vflow.core.workflow.module.logic.MENU_START_ID
 import com.chaomixian.vflow.core.workflow.module.logic.MenuBlockSupport
+import com.chaomixian.vflow.extension.ExternalModuleManager
 import com.chaomixian.vflow.permissions.PermissionActivity
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.ui.common.BaseActivity
@@ -86,6 +88,8 @@ class WorkflowEditorActivity : BaseActivity() {
     private lateinit var editorMoreButton: ImageButton
     private lateinit var selectionModeButton: com.google.android.material.button.MaterialButton
     private lateinit var recyclerView: RecyclerView
+    private lateinit var missingModuleBanner: View
+    private lateinit var missingModuleBannerText: TextView
     private val gson = Gson()
     private val delayedExecuteHandler = Handler(Looper.getMainLooper())
     private val undoStack = java.util.ArrayDeque<EditorSnapshot>()
@@ -224,6 +228,8 @@ class WorkflowEditorActivity : BaseActivity() {
         undoButton = findViewById(R.id.button_undo_edit)
         executeButton = findViewById(R.id.button_execute_workflow)
         recyclerView = findViewById(R.id.recycler_view_action_steps)
+        missingModuleBanner = findViewById(R.id.card_missing_module_banner)
+        missingModuleBannerText = findViewById(R.id.text_missing_module_banner)
         configureExecuteButtonShadow()
     }
 
@@ -1172,19 +1178,36 @@ class WorkflowEditorActivity : BaseActivity() {
             displayIndexProvider = { adapterPosition, _ -> adapterPosition },
             getAllSteps = { getAllEditableSteps() },
             getTriggerSteps = { getTriggerSteps() },
+            missingModuleNoticeProvider = { moduleId ->
+                MissingModuleNoticeFormatter.forModule(
+                    moduleId = moduleId,
+                    rejectedModules = ExternalModuleManager.getRejectedModules()
+                )
+            },
             isSelectionModeEnabled = { selectionModeEnabled },
             isStepSelected = { stepId -> selectedActionStepIds.contains(stepId) },
             onStepSelectionClick = { position -> toggleActionStepSelection(position) },
             onAddTriggerClick = { showTriggerPickerAtPosition(getTriggerInsertPosition()) },
             onEditTriggerClick = { position, inputId ->
                 val step = triggerSteps[position]
-                val module = ModuleRegistry.getModule(step.moduleId) ?: return@ActionStepAdapter
+                val module = ModuleRegistry.getModule(step.moduleId)
+                if (module == null) {
+                    toast(getString(R.string.editor_missing_module_title, step.moduleId))
+                    return@ActionStepAdapter
+                }
                 showTriggerEditor(module, step, position, inputId)
             },
             onDeleteTriggerClick = { position ->
                 val step = triggerSteps[position]
-                ModuleRegistry.getModule(step.moduleId)?.let { module ->
-                    val undoSnapshot = createEditorSnapshot()
+                val undoSnapshot = createEditorSnapshot()
+                val module = ModuleRegistry.getModule(step.moduleId)
+                if (module == null) {
+                    if (triggerSteps.size > 1 && position in triggerSteps.indices) {
+                        triggerSteps.removeAt(position)
+                        pushUndoSnapshot(undoSnapshot)
+                        recalculateAndNotify()
+                    }
+                } else {
                     if (module.onStepDeleted(triggerSteps, position)) {
                         pushUndoSnapshot(undoSnapshot)
                         recalculateAndNotify()
@@ -1194,14 +1217,24 @@ class WorkflowEditorActivity : BaseActivity() {
             onEditClick = { position, inputId ->
                 val step = actionSteps[position]
                 val module = ModuleRegistry.getModule(step.moduleId)
-                if (module == null) return@ActionStepAdapter
+                if (module == null) {
+                    toast(getString(R.string.editor_missing_module_title, step.moduleId))
+                    return@ActionStepAdapter
+                }
 
                 showActionEditor(module, step, position, inputId)
             },
             onDeleteClick = { position ->
                 val step = actionSteps[position]
-                ModuleRegistry.getModule(step.moduleId)?.let { module ->
-                    val undoSnapshot = createEditorSnapshot()
+                val undoSnapshot = createEditorSnapshot()
+                val module = ModuleRegistry.getModule(step.moduleId)
+                if (module == null) {
+                    if (position in actionSteps.indices) {
+                        actionSteps.removeAt(position)
+                        pushUndoSnapshot(undoSnapshot)
+                        recalculateAndNotify()
+                    }
+                } else {
                     if (module.onStepDeleted(actionSteps, position)) {
                         pushUndoSnapshot(undoSnapshot)
                         recalculateAndNotify()
@@ -1532,17 +1565,11 @@ class WorkflowEditorActivity : BaseActivity() {
         }
         executionTracker.syncExecutionUiForWorkflow(currentWorkflow)
 
-        val originalSize = triggerSteps.size + actionSteps.size
-        val cleanedTriggerSteps = triggerSteps.filter { ModuleRegistry.getModule(it.moduleId) != null }
-        val cleanedActionSteps = actionSteps.filter { ModuleRegistry.getModule(it.moduleId) != null }
-        val removedCount = originalSize - cleanedTriggerSteps.size - cleanedActionSteps.size
-
-        if (removedCount > 0) {
-            triggerSteps.clear()
-            triggerSteps.addAll(cleanedTriggerSteps)
-            actionSteps.clear()
-            actionSteps.addAll(cleanedActionSteps)
-            toast(getString(R.string.editor_toast_unknown_modules_removed, removedCount))
+        val missingCount = getAllEditableSteps().count { step ->
+            ModuleRegistry.getModule(step.moduleId) == null
+        }
+        if (missingCount > 0) {
+            toast(getString(R.string.editor_toast_missing_modules_retained, missingCount))
         }
         recalculateAndNotify()
         initialWorkflowJson = gson.toJson(getCurrentWorkflowState())
@@ -1809,8 +1836,26 @@ class WorkflowEditorActivity : BaseActivity() {
     private fun recalculateAndNotify() {
         ensureAtLeastOneTrigger()
         recalculateAllIndentation()
+        updateMissingModuleBanner()
         actionStepAdapter.notifyDataSetChanged()
         updateSelectionUi()
+    }
+
+    private fun updateMissingModuleBanner() {
+        val missingNotices = MissingModuleNoticeFormatter.collectMissing(
+            moduleIds = getAllEditableSteps().map { it.moduleId },
+            isRegistered = { moduleId -> ModuleRegistry.getModule(moduleId) != null },
+            rejectedModules = ExternalModuleManager.getRejectedModules()
+        )
+        if (missingNotices.isEmpty()) {
+            missingModuleBanner.visibility = View.GONE
+        } else {
+            missingModuleBannerText.text = getString(
+                R.string.editor_missing_modules_banner,
+                missingNotices.size
+            )
+            missingModuleBanner.visibility = View.VISIBLE
+        }
     }
 
     private fun maybePromptEnumMigration() {

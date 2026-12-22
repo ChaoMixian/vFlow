@@ -479,6 +479,11 @@
     <string name="editor_toast_block_parts_restored">Restored %d missing block steps</string>
     <string name="editor_toast_invalid_move">Invalid move</string>
     <string name="editor_toast_unknown_modules_removed">Automatically removed %d unknown or deprecated modules.</string>
+    <string name="editor_toast_missing_modules_retained">Found %d step(s) that reference missing or rejected modules; those steps were kept.</string>
+    <string name="editor_missing_modules_banner">%1$d step(s) reference missing or rejected modules. The steps were kept, but cannot be edited or executed.</string>
+    <string name="editor_missing_module_title">Module unavailable: %1$s</string>
+    <string name="editor_missing_module_rejected">This module was rejected: %1$s</string>
+    <string name="editor_missing_module_not_installed">The module is not installed or was removed. The step was kept; delete it manually or install the module.</string>
     <string name="editor_button_stop">Stop</string>
     <string name="editor_toast_workflow_saved">Workflow saved</string>
     <string name="editor_dialog_overwrite_title">Overwrite existing steps?</string>
@@ -530,6 +535,15 @@
     <string name="dialog_install_failed">Installation failed</string>
     <string name="header_user_modules">User Modules (%d)</string>
     <string name="header_builtin_modules">Built-in Modules (%d)</string>
+    <string name="header_rejected_modules">Rejected External Modules (%d)</string>
+    <string name="rejected_module_id">Module ID: %1$s</string>
+    <string name="rejected_module_provider">Provider: %1$s</string>
+    <string name="rejected_module_reason_builtin">Reason: conflicts with a built-in or local module; the existing module was kept</string>
+    <string name="rejected_module_reason_provider">Reason: conflicts with another external provider; the earlier provider was kept</string>
+    <string name="rejected_module_reason_unknown">Reason: the module ID is already in use</string>
+    <string name="rejected_module_existing_source">Existing source: %1$s</string>
+    <string name="rejected_module_existing_provider">Existing provider: %1$s</string>
+    <string name="rejected_module_read_only_hint">This module was not loaded. Workflow references will show as unavailable. Overriding it here is not supported.</string>
     <string name="text_no_modules">No modules available</string>
     <string name="label_module_id">Module ID</string>
     <string name="label_no_input_params">No input parameters</string>
