@@ -11,8 +11,6 @@ import androidx.core.app.NotificationCompat
 import com.chaomixian.vflow.R
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.locale.LocaleManager
-import com.chaomixian.vflow.data.settings.AppSettings
-import com.chaomixian.vflow.data.settings.CoreLaunchMode
 import com.chaomixian.vflow.data.settings.AppearanceManager
 import kotlinx.coroutines.*
 
@@ -142,13 +140,8 @@ class CoreManagementService : Service() {
                     }
                 }
             }
-            // 自动启动模式或手动启动 - 读取 Core 专用偏好
-            else -> {
-                when (AppSettings.from(this).coreLaunchMode()) {
-                    CoreLaunchMode.ROOT -> CoreLauncher.LaunchMode.ROOT
-                    CoreLaunchMode.SHIZUKU -> CoreLauncher.LaunchMode.SHIZUKU
-                }
-            }
+            // 未显式指定时交给 CoreLauncher 按能力选择；保存的偏好只作为回退输入。
+            else -> CoreLauncher.LaunchMode.AUTO
         }
     }
 

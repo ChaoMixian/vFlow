@@ -9,6 +9,7 @@ import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.utils.StorageManager
 import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.data.settings.CoreLaunchMode
+import com.chaomixian.vflow.data.settings.CoreLaunchPolicy
 import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.services.core.CoreTransportSelector
 import kotlinx.coroutines.delay
@@ -303,7 +304,24 @@ object CoreLauncher {
         if (mode != LaunchMode.AUTO) {
             return mode
         }
-        return when (AppSettings.from(context).coreLaunchMode()) {
+
+        val preference = AppSettings.from(context).coreLaunchModeOrNull()
+        val rootAvailable = ShellManager.isRootAvailable()
+        val shizukuAvailable = ShellManager.isShizukuActive(context)
+        val decision = CoreLaunchPolicy.decide(
+            preference = preference,
+            rootAvailable = rootAvailable,
+            shizukuAvailable = shizukuAvailable
+        )
+
+        DebugLogger.i(
+            TAG,
+            "AUTO 启动模式: preference=${preference?.name ?: "none"}, " +
+                "root=$rootAvailable, shizuku=$shizukuAvailable, " +
+                "chosen=${decision.mode.name}, reason=${decision.reason}"
+        )
+
+        return when (decision.mode) {
             CoreLaunchMode.ROOT -> LaunchMode.ROOT
             CoreLaunchMode.SHIZUKU -> LaunchMode.SHIZUKU
         }
