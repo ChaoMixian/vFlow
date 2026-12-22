@@ -168,6 +168,8 @@ dependencies {
     // JSON 解析库 (运行时需要，会被打入 dex)
     implementation("org.json:json:20251224")
 
+    testImplementation("junit:junit:4.13.2")
+
     add(r8Configuration.name, "com.android.tools:r8:${r8Version.get()}")
 }
 

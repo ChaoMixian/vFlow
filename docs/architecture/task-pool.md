@@ -13,6 +13,7 @@
 | ExecutionLogger 进程级幂等与顺序消费 | [#179](https://github.com/Chaomixian/vFlow/issues/179) / [#180](https://github.com/Chaomixian/vFlow/pull/180) | [`a17d6770`](https://github.com/Chaomixian/vFlow/commit/a17d67701c1f7f10328807091db349e35ff77e16) | 进程级 scope、幂等 `initialize`、`collect` 顺序消费；新增 4 项测试；761 项单测全绿 |
 | 共享 `:shell` ShellProcessRunner | [#181](https://github.com/Chaomixian/vFlow/issues/181) / [#182](https://github.com/Chaomixian/vFlow/pull/182) | [`976d053b`](https://github.com/Chaomixian/vFlow/commit/976d053b6230e7cdcf56c8b7eccd873a45e6f41d) | 新增纯 JVM `:shell`；App/Core 统一 runner；`:shell:test` 11 项与 App 755 项全绿；`assembleDebug` 与 dex 校验通过 |
 | 外观/Overlay 偏好迁出 UI 层 | [#183](https://github.com/Chaomixian/vFlow/issues/183) / [#184](https://github.com/Chaomixian/vFlow/pull/184) | [`f1cbcb21`](https://github.com/Chaomixian/vFlow/commit/f1cbcb2109e5552b8643ffd9ca47e6a5ab837af4) | `AppearanceManager`、`OverlayUiPreferences` 迁至 `data.settings`；新增 UI 归属门禁；762 项单测全绿 |
+| ADR-0003 阶段 1：Core Master 仅绑定 loopback TCP | [#193](https://github.com/Chaomixian/vFlow/issues/193) / 本 PR | 本 PR | TCP Master 使用 `Config.LOCALHOST`；新增 `CoreTransportBindingTest` 与 `0.0.0.0` 源码门禁；阶段 2/3 仍待实施 |
 
 ## 候选
 
@@ -34,7 +35,7 @@
 - 双注册表：`ModuleRegistry` 与 `TriggerHandlerRegistry` 的触发器 ID 清单。
 - Core 多入口：`CoreManager`、`CoreLauncher`、`CoreManagementService`、`VFlowCoreBridge.connect()`、`TriggerService` Core Watcher。
 - 协议字符串：`VFlowCoreBridge`、`VFlowCore`、`Config.ROUTING_TABLE`、各 Worker/Wrapper 的 target/method 字符串。
-- TCP 边界：`Config.BIND_ADDRESS = "0.0.0.0"`、`PORT_MASTER = 19999`、`VFlowCore` 明文 JSON 循环。
+- TCP 边界：`Config.BIND_ADDRESS = Config.LOCALHOST`（仅 loopback）、`PORT_MASTER = 19999`、`VFlowCore` 明文 JSON 循环。
 
 ## 待决策
 
@@ -42,7 +43,7 @@
 
 已决策项标注日期与实施状态；未标注的条目仍待维护者确认。
 
-1. ~~Core TCP 绑定与认证~~：已决策（2026-12-22），待实施：TCP 仅绑定 loopback，Unix domain socket 作为默认本地通道，移除无认证 LAN 暴露。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0003](ADR-0003-core-transport.md)。
+1. ~~Core TCP 绑定与认证~~：已决策（2026-12-22）；阶段 1（TCP 仅绑定 loopback）已完成（[#193](https://github.com/Chaomixian/vFlow/issues/193) / 本 PR），阶段 2/3（Unix 默认、移除 LAN 与重复路径）待实施。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0003](ADR-0003-core-transport.md)。
 2. ~~Execution API 是否改为异步 job handle~~：已决策（2026-12-22），待实施：异步 job handle，保留旧响应字段。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0002](ADR-0002-execution-session.md)。
 3. 双向保活是否保留。
 4. 工作流存储是否从 SharedPreferences 迁移到文件或 DB。

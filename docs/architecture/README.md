@@ -135,7 +135,7 @@ VFlowCore Master (19999 或 Unix socket)
 2. **Core 多入口与双向保活**：`CoreManager`、`CoreLauncher`、`CoreManagementService`、`VFlowCoreBridge`、`TriggerService` 均可触达启动；Core 守护 App，App 守护 Core，缺少单点仲裁。
 3. **双注册表**：`ModuleRegistry` 与 `TriggerHandlerRegistry` 分别手写触发器 ID；重复 ID 只告警并覆盖，外部模块冲突没有 fail-fast。
 4. **手写协议字符串**：`target`、`method`、字段名分散在 App 与 Core；路由表、桥接器和 Wrapper 之间没有共享 schema 或常量。
-5. **TCP 认证边界不可见**：Core Master 默认绑定 `0.0.0.0:19999`，协议为明文 JSON，无 Token/握手认证；App HTTP API 的 Token 认证不保护 Core Socket。
+5. **TCP 认证边界不可见**：Core Master 曾默认绑定 `0.0.0.0:19999`，阶段 1 已收紧为 `127.0.0.1`（[ADR-0003](ADR-0003-core-transport.md)）；协议仍是明文 JSON，无 Token/握手认证，App HTTP API 的 Token 认证不保护 Core Socket。
 
 ## 可执行治理原则
 
