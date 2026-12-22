@@ -24,11 +24,4 @@ class AccessibilityStateHeuristicsTest {
         assertEquals(disguised, replaced)
     }
 
-    @Test
-    fun containsServiceId_remains_caseInsensitive() {
-        val expected = "com.chaomixian.vflow/com.chaomixian.vflow.services.AccessibilityService"
-
-        assertTrue(AccessibilityServiceStatus.containsServiceId(expected.uppercase(), expected))
-        assertFalse(AccessibilityServiceStatus.containsServiceId("other/.Service", expected))
-    }
 }

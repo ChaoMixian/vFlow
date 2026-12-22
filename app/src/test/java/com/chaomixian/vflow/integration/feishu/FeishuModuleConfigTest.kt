@@ -9,7 +9,7 @@ import org.junit.Test
 class FeishuModuleConfigTest {
 
     @Test
-    fun `cached token stays valid before expiration`() {
+    fun `cached token requires a non blank token and a future expiration`() {
         val cachedToken = FeishuModuleConfig.CachedToken(
             token = "t-valid",
             expiresAtMillis = 2_000L
@@ -17,10 +17,7 @@ class FeishuModuleConfigTest {
 
         assertTrue(cachedToken.isValidAt(1_999L))
         assertFalse(cachedToken.isValidAt(2_000L))
-    }
 
-    @Test
-    fun `cached token requires both token and expiration`() {
         val blankToken = FeishuModuleConfig.CachedToken(
             token = " ",
             expiresAtMillis = 2_000L
@@ -35,7 +32,7 @@ class FeishuModuleConfigTest {
     }
 
     @Test
-    fun `app and tenant tokens are resolved independently`() {
+    fun `access tokens are resolved independently`() {
         val cachedTokens = FeishuModuleConfig.CachedAccessTokens(
             appAccessToken = FeishuModuleConfig.CachedToken(
                 token = "app-token",
@@ -51,11 +48,8 @@ class FeishuModuleConfigTest {
         assertEquals("tenant-token", cachedTokens.getValidTenantAccessToken(4_000L))
         assertNull(cachedTokens.getValidAppAccessToken(5_000L))
         assertEquals("tenant-token", cachedTokens.getValidTenantAccessToken(5_000L))
-    }
 
-    @Test
-    fun `user access token and refresh token are resolved independently`() {
-        val cachedTokens = FeishuModuleConfig.CachedUserTokens(
+        val cachedUserTokens = FeishuModuleConfig.CachedUserTokens(
             userAccessToken = FeishuModuleConfig.CachedToken(
                 token = "user-token",
                 expiresAtMillis = 5_000L
@@ -66,19 +60,15 @@ class FeishuModuleConfigTest {
             )
         )
 
-        assertEquals("user-token", cachedTokens.getValidUserAccessToken(4_000L))
-        assertEquals("refresh-token", cachedTokens.getValidRefreshToken(4_000L))
-        assertNull(cachedTokens.getValidUserAccessToken(5_000L))
-        assertEquals("refresh-token", cachedTokens.getValidRefreshToken(9_999L))
+        assertEquals("user-token", cachedUserTokens.getValidUserAccessToken(4_000L))
+        assertEquals("refresh-token", cachedUserTokens.getValidRefreshToken(4_000L))
+        assertNull(cachedUserTokens.getValidUserAccessToken(5_000L))
+        assertEquals("refresh-token", cachedUserTokens.getValidRefreshToken(9_999L))
     }
 
     @Test
-    fun `calculate expiration uses expire seconds`() {
+    fun `calculate expiration uses expire seconds and clamps negatives`() {
         assertEquals(123_000L, FeishuModuleConfig.calculateExpiresAtMillis(3_000L, 120L))
-    }
-
-    @Test
-    fun `calculate expiration clamps negative seconds`() {
         assertEquals(3_000L, FeishuModuleConfig.calculateExpiresAtMillis(3_000L, -1L))
     }
 

@@ -59,131 +59,86 @@ class AlarmTriggerSchedulerTest {
         )
 
     @Test
-    fun `time trigger falls back to inexact alarm when exact permission denied on api 34`() {
-        val backend = FakeAlarmBackend(canScheduleExactAlarms = false)
+    fun `time trigger falls back to inexact alarm when exact permission denied across api levels`() {
+        listOf(34, 36).forEach { sdkInt ->
+            val backend = FakeAlarmBackend(canScheduleExactAlarms = false)
 
-        val outcome = scheduleWith(
-            backend = backend,
-            triggerType = "vflow.trigger.time",
-            sdkInt = 34
-        )
+            val outcome = scheduleWith(
+                backend = backend,
+                triggerType = "vflow.trigger.time",
+                sdkInt = sdkInt
+            )
 
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
-        assertTrue(outcome.fallbackReason?.contains("没有精确闹钟权限") == true)
-        assertEquals(
-            listOf("canScheduleExactAlarms", "setAndAllowWhileIdle"),
-            backend.calls
-        )
+            assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
+            assertTrue(outcome.fallbackReason?.contains("没有精确闹钟权限") == true)
+            assertEquals(
+                listOf("canScheduleExactAlarms", "setAndAllowWhileIdle"),
+                backend.calls
+            )
+        }
     }
 
     @Test
-    fun `time trigger falls back to inexact alarm when exact permission denied on api 36`() {
-        val backend = FakeAlarmBackend(canScheduleExactAlarms = false)
+    fun `exact alarm security exception falls back for both trigger types`() {
+        listOf("vflow.trigger.time", "vflow.trigger.interval").forEach { triggerType ->
+            val backend = FakeAlarmBackend(
+                canScheduleExactAlarms = true,
+                exactCallsThrowSecurityException = true
+            )
 
-        val outcome = scheduleWith(
-            backend = backend,
-            triggerType = "vflow.trigger.time",
-            sdkInt = 36
-        )
+            val outcome = scheduleWith(
+                backend = backend,
+                triggerType = triggerType,
+                sdkInt = 36
+            )
 
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
-        assertEquals(
-            listOf("canScheduleExactAlarms", "setAndAllowWhileIdle"),
-            backend.calls
-        )
+            assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
+            assertTrue(outcome.fallbackReason?.contains("撤销") == true)
+            assertTrue(outcome.fallbackReason?.contains("SCHEDULE_EXACT_ALARM") == true)
+            assertEquals(
+                listOf(
+                    "canScheduleExactAlarms",
+                    if (triggerType == "vflow.trigger.time") "setAlarmClock" else "setExactAndAllowWhileIdle",
+                    "setAndAllowWhileIdle"
+                ),
+                backend.calls
+            )
+        }
     }
 
     @Test
-    fun `time trigger catches security exception from exact alarm and falls back`() {
-        val backend = FakeAlarmBackend(
-            canScheduleExactAlarms = true,
-            exactCallsThrowSecurityException = true
-        )
+    fun `interval trigger falls back to inexact alarm when exact permission denied across api levels`() {
+        listOf(34, 36).forEach { sdkInt ->
+            val backend = FakeAlarmBackend(canScheduleExactAlarms = false)
 
-        val outcome = scheduleWith(
-            backend = backend,
-            triggerType = "vflow.trigger.time",
-            sdkInt = 36
-        )
+            val outcome = scheduleWith(backend = backend, sdkInt = sdkInt)
 
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
-        assertTrue(outcome.fallbackReason?.contains("撤销") == true)
-        assertTrue(outcome.fallbackReason?.contains("SCHEDULE_EXACT_ALARM") == true)
-        assertEquals(
-            listOf("canScheduleExactAlarms", "setAlarmClock", "setAndAllowWhileIdle"),
-            backend.calls
-        )
+            assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
+            assertTrue(outcome.fallbackReason?.contains("没有精确闹钟权限") == true)
+            assertEquals(
+                listOf("canScheduleExactAlarms", "setAndAllowWhileIdle"),
+                backend.calls
+            )
+        }
     }
 
     @Test
-    fun `interval trigger falls back to inexact alarm when exact permission denied on api 34`() {
-        val backend = FakeAlarmBackend(canScheduleExactAlarms = false)
-
-        val outcome = scheduleWith(backend = backend, sdkInt = 34)
-
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
-        assertTrue(outcome.fallbackReason?.contains("没有精确闹钟权限") == true)
-        assertEquals(
-            listOf("canScheduleExactAlarms", "setAndAllowWhileIdle"),
-            backend.calls
-        )
-    }
-
-    @Test
-    fun `interval trigger falls back to inexact alarm when exact permission denied on api 36`() {
-        val backend = FakeAlarmBackend(canScheduleExactAlarms = false)
-
-        val outcome = scheduleWith(backend = backend, sdkInt = 36)
-
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
-        assertEquals(
-            listOf("canScheduleExactAlarms", "setAndAllowWhileIdle"),
-            backend.calls
-        )
-    }
-
-    @Test
-    fun `interval trigger catches security exception from exact alarm and falls back`() {
-        val backend = FakeAlarmBackend(
-            canScheduleExactAlarms = true,
-            exactCallsThrowSecurityException = true
-        )
-
-        val outcome = scheduleWith(backend = backend, sdkInt = 36)
-
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.INEXACT_FALLBACK, outcome.mode)
-        assertTrue(outcome.fallbackReason?.contains("撤销") == true)
-        assertTrue(outcome.fallbackReason?.contains("SCHEDULE_EXACT_ALARM") == true)
-        assertEquals(
-            listOf("canScheduleExactAlarms", "setExactAndAllowWhileIdle", "setAndAllowWhileIdle"),
-            backend.calls
-        )
-    }
-
-    @Test
-    fun `time trigger keeps alarm clock when exact permission granted`() {
-        val backend = FakeAlarmBackend(canScheduleExactAlarms = true)
-
-        val outcome = scheduleWith(
-            backend = backend,
+    fun `exact permission granted keeps exact alarms for both trigger types`() {
+        val timeBackend = FakeAlarmBackend(canScheduleExactAlarms = true)
+        val timeOutcome = scheduleWith(
+            backend = timeBackend,
             triggerType = "vflow.trigger.time",
             sdkInt = 36
         )
+        assertEquals(AlarmTriggerScheduler.ScheduleMode.EXACT, timeOutcome.mode)
+        assertEquals(listOf("canScheduleExactAlarms", "setAlarmClock"), timeBackend.calls)
 
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.EXACT, outcome.mode)
-        assertEquals(listOf("canScheduleExactAlarms", "setAlarmClock"), backend.calls)
-    }
-
-    @Test
-    fun `interval trigger keeps exact idle alarm when exact permission granted`() {
-        val backend = FakeAlarmBackend(canScheduleExactAlarms = true)
-
-        val outcome = scheduleWith(backend = backend, sdkInt = 36)
-
-        assertEquals(AlarmTriggerScheduler.ScheduleMode.EXACT, outcome.mode)
+        val intervalBackend = FakeAlarmBackend(canScheduleExactAlarms = true)
+        val intervalOutcome = scheduleWith(backend = intervalBackend, sdkInt = 36)
+        assertEquals(AlarmTriggerScheduler.ScheduleMode.EXACT, intervalOutcome.mode)
         assertEquals(
             listOf("canScheduleExactAlarms", "setExactAndAllowWhileIdle"),
-            backend.calls
+            intervalBackend.calls
         )
     }
 

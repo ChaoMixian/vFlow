@@ -19,13 +19,10 @@ class ScreenRotationModuleTest {
     }
 
     @Test
-    fun `invalid direction falls back to portrait`() {
+    fun `directions fall back to portrait and map to system rotations`() {
         assertEquals(ScreenRotationModule.DIRECTION_PORTRAIT, module.resolveDirection("invalid"))
         assertEquals(ScreenRotationModule.DIRECTION_PORTRAIT, module.resolveDirection(null))
-    }
 
-    @Test
-    fun `canonical directions map to system rotations`() {
         assertEquals(Surface.ROTATION_0, module.toSystemRotation(ScreenRotationModule.DIRECTION_PORTRAIT))
         assertEquals(Surface.ROTATION_90, module.toSystemRotation(ScreenRotationModule.DIRECTION_LANDSCAPE_LEFT))
         assertEquals(Surface.ROTATION_180, module.toSystemRotation(ScreenRotationModule.DIRECTION_PORTRAIT_UPSIDE_DOWN))

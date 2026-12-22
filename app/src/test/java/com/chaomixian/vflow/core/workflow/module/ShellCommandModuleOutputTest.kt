@@ -10,18 +10,12 @@ import org.junit.Test
 class ShellCommandModuleOutputTest {
 
     @Test
-    fun `shizuku shell command module exposes exit code output`() {
-        val output = ShellCommandModule().getOutputs(null).firstOrNull { it.id == "exit_code" }
+    fun `shell command modules expose a numeric exit code output`() {
+        listOf(ShellCommandModule(), CoreShellCommandModule()).forEach { module ->
+            val output = module.getOutputs(null).firstOrNull { it.id == "exit_code" }
 
-        assertNotNull(output)
-        assertEquals(VTypeRegistry.NUMBER.id, output?.typeName)
-    }
-
-    @Test
-    fun `core shell command module exposes exit code output`() {
-        val output = CoreShellCommandModule().getOutputs(null).firstOrNull { it.id == "exit_code" }
-
-        assertNotNull(output)
-        assertEquals(VTypeRegistry.NUMBER.id, output?.typeName)
+            assertNotNull(output)
+            assertEquals(VTypeRegistry.NUMBER.id, output?.typeName)
+        }
     }
 }

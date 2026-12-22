@@ -27,13 +27,6 @@ class OemSurvivalGuideTest {
     }
 
     @Test
-    fun `redmi brand alone is detected as xiaomi`() {
-        val guide = OemSurvivalGuide.forManufacturer("unknown", "Redmi")
-
-        assertEquals(OemFamily.XIAOMI, guide.family)
-    }
-
-    @Test
     fun `oppo realme and oneplus map to coloros`() {
         listOf("OPPO", "realme", "OnePlus").forEach { manufacturer ->
             val guide = OemSurvivalGuide.forManufacturer(manufacturer, null)
@@ -79,15 +72,12 @@ class OemSurvivalGuideTest {
         assertEquals("Unknown", guide.vendorName)
         assertEquals(listOf(OemSurvivalItemType.POWER_SAVING), guide.items.map { it.type })
         assertTrue(guide.items.single().intentCandidates.isEmpty())
-    }
 
-    @Test
-    fun `blank and null identity falls back to generic guide`() {
         listOf(
             OemSurvivalGuide.forManufacturer(null, null),
             OemSurvivalGuide.forManufacturer("  ", "")
-        ).forEach { guide ->
-            assertEquals(OemFamily.GENERIC, guide.family)
+        ).forEach { blankGuide ->
+            assertEquals(OemFamily.GENERIC, blankGuide.family)
         }
     }
 
@@ -96,6 +86,7 @@ class OemSurvivalGuideTest {
         val guide = OemSurvivalGuide.forManufacturer("  xIaOmI ", "  POCO ")
 
         assertEquals(OemFamily.XIAOMI, guide.family)
+        assertEquals(OemFamily.XIAOMI, OemSurvivalGuide.forManufacturer("unknown", "Redmi").family)
     }
 
     @Test

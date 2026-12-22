@@ -11,19 +11,15 @@ class LocationRangeCheckModuleTest {
     private val module = LocationRangeCheckModule()
 
     @Test
-    fun `distanceMeters returns zero for same coordinate`() {
-        val distance = LocationRangeMath.distanceMeters(
+    fun `distanceMeters handles identical and distant coordinates`() {
+        val same = LocationRangeMath.distanceMeters(
             startLatitude = 39.9042,
             startLongitude = 116.4074,
             endLatitude = 39.9042,
             endLongitude = 116.4074
         )
+        assertEquals(0.0, same, 0.0001)
 
-        assertEquals(0.0, distance, 0.0001)
-    }
-
-    @Test
-    fun `distanceMeters matches expected scale`() {
         val distance = LocationRangeMath.distanceMeters(
             startLatitude = 0.0,
             startLongitude = 0.0,

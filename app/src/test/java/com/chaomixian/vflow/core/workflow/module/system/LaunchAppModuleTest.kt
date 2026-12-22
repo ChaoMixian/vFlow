@@ -23,10 +23,7 @@ class LaunchAppModuleTest {
 
         assertFalse(usesShellLaunch(step))
         assertTrue(module.getRequiredPermissions(step).isEmpty())
-    }
 
-    @Test
-    fun `missing or non boolean useAdb defaults to intent path`() {
         val missing = ActionStep(
             moduleId = module.id,
             parameters = mapOf("packageName" to "com.example.app")

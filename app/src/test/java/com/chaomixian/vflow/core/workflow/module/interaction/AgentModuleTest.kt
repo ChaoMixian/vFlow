@@ -41,13 +41,10 @@ class AgentModuleTest {
     }
 
     @Test
-    fun `parse agent tool arguments returns empty map for invalid json`() {
+    fun `parse agent tool arguments handles invalid json and preserves null values`() {
         assertTrue(parseAgentToolArguments("not-json").isEmpty())
         assertTrue(parseAgentToolArguments("[1,2,3]").isEmpty())
-    }
 
-    @Test
-    fun `parse agent tool arguments preserves null values`() {
         val parsed = parseAgentToolArguments(
             """
             {
