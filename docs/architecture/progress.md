@@ -20,6 +20,7 @@
 | 5. CoreManager 生命周期收敛 | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 6. App-Core Protocol | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 7. ExecutionSession | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
+| 8. ADR-0002/0003/0004 架构决策 | [#191](https://github.com/Chaomixian/vFlow/issues/191) | 本 PR | - | 仅文档变更：三份 ADR 行号对照 `origin/master` 自查、`git diff --check`、链接解析、秘密扫描；仓库外副本 `:app:testDebugUnitTest` 结果见 PR | 进行中 |
 
 ### 证据口径
 
@@ -53,13 +54,13 @@
 
 ## 待产品决策
 
-以下事项来自 Issue [#171](https://github.com/Chaomixian/vFlow/issues/171)，未确认前不进入破坏性迁移：
+以下事项来自 Issue [#171](https://github.com/Chaomixian/vFlow/issues/171)；已决策项保留记录并标注 ADR，未标注的条目在确认前不进入破坏性迁移：
 
-1. Core TCP 绑定与认证：loopback-only / Unix-only / 保留 LAN + token。
-2. Execution API 是否改为异步 job handle，是否保留旧响应字段。
+1. Core TCP 绑定与认证：已决策（2026-12-22）为 TCP 仅 loopback、Unix 默认本地通道，移除无认证 LAN 暴露；见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0003](ADR-0003-core-transport.md)。
+2. Execution API 是否改为异步 job handle，是否保留旧响应字段：已决策（2026-12-22）为异步 job handle 并保留旧响应字段；见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0002](ADR-0002-execution-session.md)。
 3. 双向保活是否保留。
 4. 工作流存储是否从 SharedPreferences 迁移到文件或 DB。
-5. 外部模块 ID 冲突策略。
+5. 外部模块 ID 冲突策略：已决策（2026-12-22）为重复即拒绝并显示原因；见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0004](ADR-0004-external-module-id-conflicts.md)。
 6. ActionModule 是否拆分执行/metadata/UI 契约。
 7. ExecutionManager 公开 API 字段补齐或删除。
 8. 日志保留与隐私策略。

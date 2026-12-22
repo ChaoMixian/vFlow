@@ -20,10 +20,10 @@
 
 | 候选 | 已完成部分 | 目标（未完成） | 删除项 | 前置决策 |
 |------|------------|----------------|--------|----------|
-| ExecutionSession | 无 | 以 `instanceId` 为唯一执行句柄，统一终态、日志和取消 | 删除 `ExecutionManager` 影子记录或改为只读投影 | Execution API 是否异步 job handle；旧响应字段是否保留；ExecutionManager API 补齐或删除 |
-| ModuleCatalog + Trigger manifest | 4a：`ModuleIds` 常量化、内建重复注册 fail-fast、源码门禁（[#177](https://github.com/Chaomixian/vFlow/issues/177) / [#178](https://github.com/Chaomixian/vFlow/pull/178)） | 单一模块/触发器注册表；剩余模块 ID 全量常量化；外部模块冲突策略 | 删除双份手写注册清单和静默覆盖 | 外部模块 ID 冲突策略；ActionModule 是否拆分执行/metadata/UI 契约 |
-| CoreManager 生命周期收敛 | 无 | `CoreManager` 成为唯一生命周期权威；统一启动、停止、健康检查和重启 | 删除多入口启动、重复健康监控和双向保活分支 | 双向保活是否保留；Core TCP/Unix 绑定策略 |
-| App-Core Protocol | 无 | 统一端点、请求/响应 schema、错误模型和认证边界 | 删除分散的 target/method 字面量和重复解析 | Core 绑定与认证方案；Execution API 契约；日志隐私 |
+| ExecutionSession | 无 | 以 `instanceId` 为唯一执行句柄，统一终态、日志和取消 | 删除 `ExecutionManager` 影子记录或改为只读投影 | 已决策（2026-12-22）：异步 job handle，旧响应字段保留（[ADR-0002](ADR-0002-execution-session.md)）；ExecutionManager API 补齐或删除仍待定 |
+| ModuleCatalog + Trigger manifest | 4a：`ModuleIds` 常量化、内建重复注册 fail-fast、源码门禁（[#177](https://github.com/Chaomixian/vFlow/issues/177) / [#178](https://github.com/Chaomixian/vFlow/pull/178)） | 单一模块/触发器注册表；剩余模块 ID 全量常量化；外部模块冲突策略 | 删除双份手写注册清单和静默覆盖 | 已决策（2026-12-22）：外部模块 ID 重复即拒绝（[ADR-0004](ADR-0004-external-module-id-conflicts.md)）；ActionModule 拆分仍待定 |
+| CoreManager 生命周期收敛 | 无 | `CoreManager` 成为唯一生命周期权威；统一启动、停止、健康检查和重启 | 删除多入口启动、重复健康监控和双向保活分支 | 双向保活仍待决策；Core TCP/Unix 绑定已决策（[ADR-0003](ADR-0003-core-transport.md)，2026-12-22） |
+| App-Core Protocol | 无 | 统一端点、请求/响应 schema、错误模型和认证边界 | 删除分散的 target/method 字面量和重复解析 | Core 绑定已决策（[ADR-0003](ADR-0003-core-transport.md)）；Execution API 已决策（[ADR-0002](ADR-0002-execution-session.md)）；日志隐私仍待决策 |
 | 日志与生命周期 | ExecutionLogger 进程级幂等与顺序消费；服务向 ExecutionLogger 传递协程作用域的旧入口已删除（[#179](https://github.com/Chaomixian/vFlow/issues/179) / [#180](https://github.com/Chaomixian/vFlow/pull/180)） | LogManager 存储重构；日志保留与上限策略 | 删除 LogManager 的 SharedPreferences 存储与 50 条上限 | 日志保留与隐私策略；LogManager 是否迁移到文件或 DB |
 | UI 组件依赖方向收敛 | `AppearanceManager`、`OverlayUiPreferences` 从 `ui.common` 迁至 `data.settings`，services 不再 import `ui.common` 偏好对象（[#183](https://github.com/Chaomixian/vFlow/issues/183) / [#184](https://github.com/Chaomixian/vFlow/pull/184)） | 继续把无 UI 职责的组件下沉到 data/core，收敛 services→ui 依赖 | 迁移 `OverlayUIActivity`、`MainActivity`、`SettingsViewModel`、`ThemeUtils` 等剩余 UI 组件边界 | UI 组件与状态管理的最终边界；是否引入 presentation 层 |
 | 列表型偏好存储统一 | `FolderManager`、`TileManager` 已迁移到 `JsonPrefsListStore`，删除重复解析、私有 `saveAll*` 与 Manager 写锁（[#186](https://github.com/Chaomixian/vFlow/issues/186)） | `GlobalVariableStore`、`LogManager`、`RecentModulesManager` 迁移到统一存储 | 删除上述 Manager 的 `TypeToken`/try-catch 解析与重复写回样板 | `GlobalVariableStore` 的 Map 语义与自定义序列化；`LogManager` 的条数上限与队列写入；`RecentModulesManager` 保留策略 |
@@ -40,11 +40,13 @@
 
 以下决策来自 [#171](https://github.com/Chaomixian/vFlow/issues/171)，详细列表见 [progress.md](progress.md#待产品决策)：
 
-1. Core TCP 绑定与认证：loopback-only / Unix-only / 保留 LAN + token。
-2. Execution API 是否改为异步 job handle，是否保留旧响应字段。
+已决策项标注日期与实施状态；未标注的条目仍待维护者确认。
+
+1. ~~Core TCP 绑定与认证~~：已决策（2026-12-22），待实施：TCP 仅绑定 loopback，Unix domain socket 作为默认本地通道，移除无认证 LAN 暴露。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0003](ADR-0003-core-transport.md)。
+2. ~~Execution API 是否改为异步 job handle~~：已决策（2026-12-22），待实施：异步 job handle，保留旧响应字段。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0002](ADR-0002-execution-session.md)。
 3. 双向保活是否保留。
 4. 工作流存储是否从 SharedPreferences 迁移到文件或 DB。
-5. 外部模块 ID 冲突策略。
+5. ~~外部模块 ID 冲突策略~~：已决策（2026-12-22），待实施：外部模块与内建或彼此重复 ID 时拒绝注册并显示原因。见 [#191](https://github.com/Chaomixian/vFlow/issues/191) 与 [ADR-0004](ADR-0004-external-module-id-conflicts.md)。
 6. ActionModule 是否拆分执行/metadata/UI 契约。
 7. ExecutionManager 公开 API 字段补齐或删除。
 8. 日志保留与隐私策略。
