@@ -20,7 +20,7 @@
 | `shell/` | 纯 JVM 共享进程执行权威；负责并发读取 stdout/stderr、stdin、超时终止和输出上限 | `ShellProcessRunner`、`ShellProcessResult` |
 | 模块系统 | 动作/触发/数据等模块契约与实现；模块实例注册和触发器处理器注册分离 | `ActionModule`、`ModuleRegistry`、`TriggerHandlerRegistry` |
 | UI | Compose 与传统 View 界面；调用服务、执行器和领域接口，不拥有持久化权威 | `ui/main`、`ui/workflow_editor`、`ui/settings` |
-| 存储边界 | 工作流定义持久化、文件夹持久化、设置与 API Token 分属不同存储 | `WorkflowRepository`、`FolderManager`、`vFlowPrefs`、`AuthManager` |
+| 存储边界 | 工作流定义、文件夹/磁贴列表、设置与 API Token 分属不同存储 | `WorkflowRepository`、`JsonPrefsListStore`、`vFlowPrefs`、`AuthManager` |
 
 ### App 内部流向
 
@@ -77,7 +77,8 @@ VFlowCore Master (19999 或 Unix socket)
 | 工作流定义（持久化） | `WorkflowRepository` | `vflow_workflows` / `workflow_list` 的唯一读写权威；提供缓存、串行写锁和损坏保护 |
 | 工作流门面 | `WorkflowManager` | 兼容 facade；委托 repository，并在保存/删除后通知触发器服务 |
 | 工作流 JSON 契约 | `WorkflowJsonCodec` | 持久化与导入共享的解析、规范化和编码入口 |
-| 文件夹持久化 | `FolderManager` | 拥有 `vflow_folders` / `folder_list`；尚未迁入 repository |
+| 文件夹持久化 | `JsonPrefsListStore` | `vflow_folders` / `folder_list` 的唯一读写实现；`FolderManager` 保留文件夹语义 |
+| 磁贴映射持久化 | `JsonPrefsListStore` | `vflow_tiles` / `tile_list` 的唯一读写实现；`TileManager` 保留索引覆盖与补空逻辑 |
 | 执行运行时状态 | `WorkflowExecutor` | 持有运行实例、`instanceId`、取消句柄、终态和实时日志文件 |
 | 执行事件 | `ExecutionStateBus` | 广播运行、完成、取消、失败状态；不持久化 |
 | HTTP 执行记录 | `ExecutionManager` | API 自有 `executionId`、状态和日志；当前与执行器影子状态并存 |
@@ -104,7 +105,8 @@ VFlowCore Master (19999 或 Unix socket)
 | 工作流持久化 | `app/src/main/java/com/chaomixian/vflow/core/workflow/WorkflowRepository.kt` | 唯一接触 `vflow_workflows` 的生产代码 |
 | 工作流编码/解码 | `WorkflowJsonCodec.kt` | 存储与导入复用，不保留第二套持久化 JSON 解析 |
 | 工作流门面 | `WorkflowManager.kt` | 只委托与通知，不重新实现存储 |
-| 文件夹持久化 | `FolderManager.kt` | 拥有 `vflow_folders` / `folder_list` |
+| 文件夹持久化 | `data/storage/JsonPrefsListStore.kt` + `FolderManager.kt` | 存储、锁和损坏备份由 store 统一；Manager 只处理文件夹语义 |
+| 磁贴映射持久化 | `data/storage/JsonPrefsListStore.kt` + `TileManager.kt` | 存储、锁和损坏备份由 store 统一；Manager 只处理磁贴索引语义 |
 | 模块注册 | `ModuleRegistry.kt` | 模块 ID 唯一性目前只告警，重复注册会覆盖 |
 | 触发器处理器注册 | `TriggerHandlerRegistry.kt` | 与模块注册表分开维护 |
 | 执行实例 | `WorkflowExecutor.kt` | `instanceId`、取消、终态、日志文件 |
@@ -113,6 +115,16 @@ VFlowCore Master (19999 或 Unix socket)
 | App/Core 协议 | `VFlowCoreBridge.kt` + `core/.../Config.kt` | 手写 target/method 字符串 |
 | HTTP API 认证 | `AuthManager.kt` + `ApiServer.kt` | Token 认证；与 Core Socket 认证是两套边界 |
 | Shell 命令执行 | `shell/src/main/java/com/chaomixian/vflow/shell/ShellProcessRunner.kt` | App 与 Core 的唯一进程执行权威；App 仅保留 Android 结果适配与监督命令 |
+
+### 列表型偏好存储
+
+`JsonPrefsListStore<T>` 是 SharedPreferences 中列表型 JSON 的唯一读写实现。调用方通过
+`jsonPrefsListStore<T>(prefs, key, logTag)` 获取实例，不接触 Gson 或 `TypeToken`。
+
+- `read()`：缺失 key 返回空列表；损坏 JSON 返回空列表，并将原文备份到
+  `<key>_corrupt_<epochMillis>`（相同内容不重复备份，每个 key 最多保留 3 份）。
+- `update()`：在按 prefs 实例与 key 共享的进程级锁内完成读-改-写；`write()` 在同一把锁内整体写回。
+- 写回使用 `apply()`，不在主线程做同步磁盘 IO；锁只覆盖同进程、同 prefs 实例的调用方。
 
 ## 已记录熵源
 
@@ -169,8 +181,12 @@ VFlowCore Master (19999 或 Unix socket)
 
 `app/src/test/java/com/chaomixian/vflow/core/workflow/WorkflowStorageAccessTest.kt` 扫描 `app/src/main/java` 下的 Kotlin 文件，除 `WorkflowRepository.kt` 外禁止出现字面量 `vflow_workflows`。
 
+`app/src/test/java/com/chaomixian/vflow/data/storage/ListPrefsStorageAccessTest.kt` 扫描
+`FolderManager.kt`、`TileManager.kt`，禁止其直接出现 `vflow_folders`、`vflow_tiles` 字面量或
+`TypeToken<List<` 列表解析；这两个 Manager 必须经 `JsonPrefsListStore` 访问列表偏好。
+
 已知范围限制：
 
 - 只检查 `app` 生产源码，不检查 `core/`、测试、资源或反射访问。
-- 只匹配 `vflow_workflows`，不匹配 `workflow_list`。
+- 工作流门禁只匹配 `vflow_workflows`，不匹配 `workflow_list`。
 - 新增同类门禁必须同步扩大检查面，而不是替代本测试。
