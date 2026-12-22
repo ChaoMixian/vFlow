@@ -3,6 +3,7 @@ package com.chaomixian.vflow.services
 
 import android.content.Context
 import android.content.Intent
+import com.chaomixian.vflow.core.module.ModuleIds
 import com.chaomixian.vflow.core.workflow.model.Workflow
 
 /**
@@ -11,7 +12,7 @@ import com.chaomixian.vflow.core.workflow.model.Workflow
  * 它负责构建 Intent 并启动服务来传递指令。
  */
 object TriggerServiceProxy {
-    private const val VOICE_TRIGGER_MODULE_ID = "vflow.trigger.voice_template"
+    private const val VOICE_TRIGGER_MODULE_ID = ModuleIds.VOICE_TRIGGER
 
     private const val ACTION_WORKFLOW_CHANGED = "com.chaomixian.vflow.ACTION_WORKFLOW_CHANGED"
     private const val ACTION_WORKFLOW_REMOVED = "com.chaomixian.vflow.ACTION_WORKFLOW_REMOVED"

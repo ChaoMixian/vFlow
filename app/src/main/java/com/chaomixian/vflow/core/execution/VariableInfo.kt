@@ -2,6 +2,7 @@
 package com.chaomixian.vflow.core.execution
 
 import android.content.Context
+import com.chaomixian.vflow.core.module.ModuleIds
 import com.chaomixian.vflow.core.module.ModuleRegistry
 import com.chaomixian.vflow.core.module.isMagicVariable
 import com.chaomixian.vflow.core.module.isNamedVariable
@@ -140,7 +141,7 @@ data class VariableInfo(
          */
         fun fromNamedVariable(varName: String, allSteps: List<ActionStep>): VariableInfo? {
             val createVarStep = allSteps.find {
-                it.moduleId == "vflow.variable.create" &&
+                it.moduleId == ModuleIds.CREATE_VARIABLE &&
                 (it.parameters["variableName"] as? String) == varName
             }
 
@@ -151,7 +152,7 @@ data class VariableInfo(
                 return VariableInfo(
                     sourceName = varName,
                     typeId = typeEnum.typeId,
-                    sourceModuleId = "vflow.variable.create",
+                    sourceModuleId = ModuleIds.CREATE_VARIABLE,
                     sourceStepId = createVarStep.id
                 )
             }

@@ -66,7 +66,7 @@ class CallWorkflowModule : BaseModule() {
         // 2. 收集子工作流中的命名变量作为输出
         val seenNamedVars = mutableSetOf<String>()
         for (subStep in subWorkflow.steps) {
-            if (subStep.moduleId == "vflow.variable.create") {
+            if (subStep.moduleId == ModuleIds.CREATE_VARIABLE) {
                 val varName = subStep.parameters["variableName"] as? String
                 if (!varName.isNullOrBlank() && !seenNamedVars.contains(varName)) {
                     seenNamedVars.add(varName)

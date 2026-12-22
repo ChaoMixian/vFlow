@@ -21,7 +21,7 @@
 | 候选 | 目标 | 删除项 | 前置决策 |
 |------|------|--------|----------|
 | ExecutionSession | 以 `instanceId` 为唯一执行句柄，统一终态、日志和取消 | 删除 `ExecutionManager` 影子记录或改为只读投影 | Execution API 是否异步 job handle；旧响应字段是否保留；ExecutionManager API 补齐或删除 |
-| ModuleCatalog + Trigger manifest | 单一模块/触发器注册表；ID 常量化；重复 ID fail-fast | 删除双份手写注册清单和静默覆盖 | 外部模块 ID 冲突策略；ActionModule 是否拆分执行/metadata/UI 契约 |
+| ModuleCatalog + Trigger manifest | 单一模块/触发器注册表；ID 常量化；重复 ID fail-fast。第一批：ID 常量与重复检测已完成；双注册表合并仍待产品决策 | 删除双份手写注册清单和静默覆盖 | 外部模块 ID 冲突策略；ActionModule 是否拆分执行/metadata/UI 契约 |
 | CoreManager 生命周期收敛 | `CoreManager` 成为唯一生命周期权威；统一启动、停止、健康检查和重启 | 删除多入口启动、重复健康监控和双向保活分支 | 双向保活是否保留；Core TCP/Unix 绑定策略 |
 | App-Core Protocol | 统一端点、请求/响应 schema、错误模型和认证边界 | 删除分散的 target/method 字面量和重复解析 | Core 绑定与认证方案；Execution API 契约；日志隐私 |
 

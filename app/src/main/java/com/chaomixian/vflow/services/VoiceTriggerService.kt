@@ -21,6 +21,7 @@ import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.logging.ExecutionLogger
 import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.locale.LocaleManager
+import com.chaomixian.vflow.core.module.ModuleIds
 import com.chaomixian.vflow.core.module.ModuleRegistry
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.model.Workflow
@@ -42,7 +43,7 @@ class VoiceTriggerService : Service() {
         private const val TAG = "VoiceTriggerService"
         private const val CHANNEL_ID = "voice_trigger_service_channel"
         private const val NOTIFICATION_ID = 2002
-        private const val VOICE_TRIGGER_MODULE_ID = "vflow.trigger.voice_template"
+        private const val VOICE_TRIGGER_MODULE_ID = ModuleIds.VOICE_TRIGGER
 
         @Volatile
         private var running = false

@@ -23,9 +23,14 @@ import com.chaomixian.vflow.core.workflow.module.core.*
 object ModuleRegistry {
     private val modules = mutableMapOf<String, ActionModule>()
     private var isCoreInitialized = false // 这里的Core是指内建额度模块
+    private var isInitializing = false
 
     fun register(module: ActionModule, context: Context? = null) {
-        if (modules.containsKey(module.id)) {
+        if (isDuplicate(module.id)) {
+            if (isInitializing) {
+                throw IllegalStateException("Duplicate built-in module ID: ${module.id}")
+            }
+            // 外部模块冲突策略待 #171 决策
             DebugLogger.w(TAG,"警告: 模块ID '${module.id}' 被重复注册。")
         }
         modules[module.id] = module
@@ -64,7 +69,17 @@ object ModuleRegistry {
         if (isCoreInitialized) return
 
         modules.clear()
+        isInitializing = true
 
+        try {
+            registerBuiltIns(context)
+            isCoreInitialized = true
+        } finally {
+            isInitializing = false
+        }
+    }
+
+    private fun registerBuiltIns(context: Context) {
         // 触发器
         register(ManualTriggerModule(), context)
         register(ReceiveShareTriggerModule(), context)
@@ -289,7 +304,8 @@ object ModuleRegistry {
         register(UpdateUiComponentModule(), context)
         register(GetComponentValueModule(), context)
         register(ExitActivityModule(), context)
-
-        isCoreInitialized = true
     }
+
+    private fun isDuplicate(id: String): Boolean =
+        duplicateIds(modules.keys.toList() + id).isNotEmpty()
 }

@@ -91,7 +91,7 @@ class CreateVariableModule : BaseModule() {
             }
         }
     }
-    override val id = "vflow.variable.create"
+    override val id = ModuleIds.CREATE_VARIABLE
     override val metadata = ActionMetadata(
         nameStringRes = R.string.module_vflow_variable_create_name,
         descriptionStringRes = R.string.module_vflow_variable_create_desc,

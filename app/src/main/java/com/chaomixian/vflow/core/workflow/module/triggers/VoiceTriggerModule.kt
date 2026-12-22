@@ -7,6 +7,7 @@ import com.chaomixian.vflow.core.module.ActionMetadata
 import com.chaomixian.vflow.core.module.BaseModule
 import com.chaomixian.vflow.core.module.EditorAction
 import com.chaomixian.vflow.core.module.ExecutionResult
+import com.chaomixian.vflow.core.module.ModuleIds
 import com.chaomixian.vflow.core.module.OutputDefinition
 import com.chaomixian.vflow.core.module.ProgressUpdate
 import com.chaomixian.vflow.core.types.VTypeRegistry
@@ -17,7 +18,7 @@ import com.chaomixian.vflow.speech.voice.VoiceTriggerConfig
 import com.chaomixian.vflow.ui.settings.ModuleConfigActivity
 
 class VoiceTriggerModule : BaseModule() {
-    override val id = "vflow.trigger.voice_template"
+    override val id = ModuleIds.VOICE_TRIGGER
     override val metadata = ActionMetadata(
         nameStringRes = R.string.module_vflow_trigger_voice_template_name,
         descriptionStringRes = R.string.module_vflow_trigger_voice_template_desc,
