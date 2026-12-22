@@ -2,7 +2,7 @@ package com.chaomixian.vflow.core.logging
 
 import android.app.Application
 import android.content.Context
-import com.chaomixian.vflow.ui.main.MainActivity
+import com.chaomixian.vflow.data.settings.PreferenceNames
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,7 +23,7 @@ class LogManagerTest {
         get() = RuntimeEnvironment.getApplication()
 
     private val prefs
-        get() = context.getSharedPreferences(MainActivity.LOG_PREFS_NAME, Context.MODE_PRIVATE)
+        get() = context.getSharedPreferences(PreferenceNames.LOG_PREFS, Context.MODE_PRIVATE)
 
     @Before
     fun setUp() {

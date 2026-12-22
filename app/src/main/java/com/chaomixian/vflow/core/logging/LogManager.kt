@@ -4,7 +4,7 @@ package com.chaomixian.vflow.core.logging
 import android.content.Context
 import android.os.Parcelable
 import com.chaomixian.vflow.core.utils.StorageManager
-import com.chaomixian.vflow.ui.main.MainActivity
+import com.chaomixian.vflow.data.settings.PreferenceNames
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.parcelize.Parcelize
@@ -62,7 +62,7 @@ enum class LogMessageKey {
  * 文件引用等轻量元数据，确保任何内存分配都与日志总量无关。
  */
 object LogManager {
-    private const val PREFS_NAME = MainActivity.LOG_PREFS_NAME
+    private const val PREFS_NAME = PreferenceNames.LOG_PREFS
     private const val LOGS_KEY = "execution_logs"
     private const val MAX_LOGS = 20 // 最多保存20次执行的日志
     private const val MAX_LEGACY_TAIL_CHARS = 256 * 1024

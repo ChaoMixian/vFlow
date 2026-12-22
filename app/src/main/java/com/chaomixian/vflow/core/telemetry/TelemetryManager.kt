@@ -3,7 +3,7 @@ package com.chaomixian.vflow.core.telemetry
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import androidx.core.content.edit
-import com.chaomixian.vflow.ui.main.MainActivity
+import com.chaomixian.vflow.data.settings.PreferenceNames
 import com.umeng.analytics.MobclickAgent
 import com.umeng.commonsdk.UMConfigure
 
@@ -29,12 +29,12 @@ object TelemetryManager {
     }
 
     fun isEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        return context.getSharedPreferences(PreferenceNames.APP_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_TELEMETRY_ENABLED, false)
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE).edit {
+        context.getSharedPreferences(PreferenceNames.APP_PREFS, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_TELEMETRY_ENABLED, enabled)
         }
         if (enabled) {
