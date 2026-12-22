@@ -343,14 +343,13 @@ private fun CoreManagementScreen(
         logs = context.getString(R.string.text_no_logs_yet)
 
         // 加载保存的偏好设置
-        val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
         val appSettings = AppSettings.from(context)
         selectedLaunchMode = if (appSettings.coreLaunchMode() == CoreLaunchMode.ROOT) {
             ShellManager.ShellMode.ROOT
         } else {
             ShellManager.ShellMode.SHIZUKU
         }
-        autoStartEnabled = prefs.getBoolean("core_auto_start_enabled", false)
+        autoStartEnabled = appSettings.coreAutoStartEnabled()
         mutualKeepAliveEnabled = appSettings.mutualKeepAliveEnabled()
         unixSocketEnabled = VFlowCoreBridge.isUnixSocketEnabled(context)
         if (unixSocketEnabled && selectedLaunchMode == ShellManager.ShellMode.SHIZUKU) {
@@ -751,8 +750,7 @@ private fun CoreManagementScreen(
                             checked = autoStartEnabled,
                             onCheckedChange = {
                                 autoStartEnabled = it
-                                val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-                                prefs.edit { putBoolean("core_auto_start_enabled", it) }
+                                AppSettings.from(context).setCoreAutoStartEnabled(it)
                                 if (it && selectedLaunchMode == null) {
                                     showToast(context.getString(R.string.toast_set_preferred_mode_first))
                                 }

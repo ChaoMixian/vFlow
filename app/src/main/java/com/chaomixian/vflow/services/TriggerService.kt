@@ -109,9 +109,9 @@ class TriggerService : Service() {
      * 检查并应用 Shizuku 相关的启动设置
      */
     private fun checkAndApplyStartupSettings() {
-        val prefs = getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-        val autoEnableAccessibility = prefs.getBoolean("autoEnableAccessibility", false)
-        val forceKeepAlive = prefs.getBoolean("forceKeepAliveEnabled", false)
+        val appSettings = AppSettings.from(this)
+        val autoEnableAccessibility = appSettings.autoEnableAccessibility()
+        val forceKeepAlive = appSettings.forceKeepAliveEnabled()
 
         // 只有当任一开关为 true 时才执行检查
         if (autoEnableAccessibility || forceKeepAlive) {

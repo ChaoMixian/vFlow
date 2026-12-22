@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.chaomixian.vflow.core.logging.DebugLogger
+import com.chaomixian.vflow.data.settings.AppSettings
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -21,8 +22,7 @@ class BootReceiver : BroadcastReceiver() {
             }
 
             // 检查 vFlow Core 自动启动
-            val prefs = context.getSharedPreferences("vFlowPrefs", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("core_auto_start_enabled", false)) {
+            if (AppSettings.from(context).coreAutoStartEnabled()) {
                 DebugLogger.i("BootReceiver", "vFlow Core 自动启动已启用，尝试启动...")
                 val coreIntent = Intent(context, CoreManagementService::class.java).apply {
                     action = CoreManagementService.ACTION_START_CORE

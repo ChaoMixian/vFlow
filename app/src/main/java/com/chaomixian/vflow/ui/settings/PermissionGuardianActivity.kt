@@ -31,6 +31,7 @@ import com.chaomixian.vflow.permissions.PermissionManager
 import com.chaomixian.vflow.services.AccessibilityKeepAliveManager
 import com.chaomixian.vflow.services.PermissionGuardianService
 import com.chaomixian.vflow.services.ShellManager
+import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.data.settings.AppearanceManager
 import com.chaomixian.vflow.ui.common.VFlowTheme
 import kotlinx.coroutines.Dispatchers
@@ -304,7 +305,6 @@ fun StatusBadge(granted: Boolean) {
 class GuardianViewModel : androidx.lifecycle.ViewModel() {
     companion object {
         private const val TAG = "GuardianViewModel"
-        private const val PREFS_NAME = "vFlowPrefs"
     }
 
     private val _guardianEnabled = mutableStateOf(false)
@@ -317,8 +317,7 @@ class GuardianViewModel : androidx.lifecycle.ViewModel() {
     val canUseShell: State<Boolean> = _canUseShell
 
     fun refreshStatus(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _guardianEnabled.value = prefs.getBoolean("accessibilityGuardEnabled", false)
+        _guardianEnabled.value = AppSettings.from(context).accessibilityGuardEnabled()
         _accessibilityGranted.value = PermissionManager.isGranted(
             context,
             PermissionManager.ACCESSIBILITY
@@ -327,8 +326,7 @@ class GuardianViewModel : androidx.lifecycle.ViewModel() {
     }
 
     fun setGuardianEnabled(context: Context, enabled: Boolean) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean("accessibilityGuardEnabled", enabled).apply()
+        AppSettings.from(context).setAccessibilityGuardEnabled(enabled)
         _guardianEnabled.value = enabled
         AccessibilityKeepAliveManager.refreshOverlayForCurrentService(context)
 

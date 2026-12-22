@@ -89,6 +89,67 @@ class AppSettingsTest {
         assertTrue(shellMode == ShellPreferenceMode.ROOT || shellMode == ShellPreferenceMode.CORE_ROOT)
     }
 
+    @Test
+    fun `boolean settings default to false`() {
+        val settings = settings()
+
+        assertFalse(settings.accessibilityDisguiseEnabled())
+        assertFalse(settings.accessibilityGuardEnabled())
+        assertFalse(settings.autoEnableAccessibility())
+        assertFalse(settings.coreAutoStartEnabled())
+        assertFalse(settings.forceKeepAliveEnabled())
+    }
+
+    @Test
+    fun `boolean settings round trip through fresh instances`() {
+        settings().apply {
+            setAccessibilityDisguiseEnabled(true)
+            setAccessibilityGuardEnabled(true)
+            setAutoEnableAccessibility(true)
+            setCoreAutoStartEnabled(true)
+            setForceKeepAliveEnabled(true)
+        }
+
+        val reloaded = settings()
+        assertTrue(reloaded.accessibilityDisguiseEnabled())
+        assertTrue(reloaded.accessibilityGuardEnabled())
+        assertTrue(reloaded.autoEnableAccessibility())
+        assertTrue(reloaded.coreAutoStartEnabled())
+        assertTrue(reloaded.forceKeepAliveEnabled())
+
+        reloaded.apply {
+            setAccessibilityDisguiseEnabled(false)
+            setAccessibilityGuardEnabled(false)
+            setAutoEnableAccessibility(false)
+            setCoreAutoStartEnabled(false)
+            setForceKeepAliveEnabled(false)
+        }
+
+        val cleared = settings()
+        assertFalse(cleared.accessibilityDisguiseEnabled())
+        assertFalse(cleared.accessibilityGuardEnabled())
+        assertFalse(cleared.autoEnableAccessibility())
+        assertFalse(cleared.coreAutoStartEnabled())
+        assertFalse(cleared.forceKeepAliveEnabled())
+    }
+
+    @Test
+    fun `boolean settings keep legacy preference keys`() {
+        settings().apply {
+            setAccessibilityDisguiseEnabled(true)
+            setAccessibilityGuardEnabled(true)
+            setAutoEnableAccessibility(true)
+            setCoreAutoStartEnabled(true)
+            setForceKeepAliveEnabled(true)
+        }
+
+        assertEquals(true, preferences.raw("accessibilityDisguiseEnabled"))
+        assertEquals(true, preferences.raw("accessibilityGuardEnabled"))
+        assertEquals(true, preferences.raw("autoEnableAccessibility"))
+        assertEquals(true, preferences.raw("core_auto_start_enabled"))
+        assertEquals(true, preferences.raw("forceKeepAliveEnabled"))
+    }
+
     private class TestPreferences {
         private val guard = Any()
         private val values = ConcurrentHashMap<String, Any>()
@@ -96,6 +157,8 @@ class AppSettingsTest {
         fun putRaw(key: String, value: Any) {
             synchronized(guard) { values[key] = value }
         }
+
+        fun raw(key: String): Any? = synchronized(guard) { values[key] }
 
         fun asSharedPreferences(): SharedPreferences {
             return Proxy.newProxyInstance(

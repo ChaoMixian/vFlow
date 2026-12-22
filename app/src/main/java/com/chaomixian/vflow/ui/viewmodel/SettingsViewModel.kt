@@ -58,7 +58,8 @@ class SettingsViewModel : ViewModel() {
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     fun refresh(context: Context, refreshUpdateInfo: Boolean = false) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(AppSettings.PREFS_NAME, Context.MODE_PRIVATE)
+        val appSettings = AppSettings.from(context)
         val autoCheckUpdatesEnabled = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES_ENABLED, true)
         _uiState.update {
             it.copy(
@@ -79,8 +80,8 @@ class SettingsViewModel : ViewModel() {
                     KEY_BACKGROUND_SERVICE_NOTIFICATION_ENABLED,
                     true
                 ),
-                forceKeepAliveEnabled = prefs.getBoolean(KEY_FORCE_KEEP_ALIVE_ENABLED, false),
-                autoEnableAccessibility = prefs.getBoolean(KEY_AUTO_ENABLE_ACCESSIBILITY, false),
+                forceKeepAliveEnabled = appSettings.forceKeepAliveEnabled(),
+                autoEnableAccessibility = appSettings.autoEnableAccessibility(),
                 enableTypeFilter = prefs.getBoolean(KEY_ENABLE_TYPE_FILTER, false),
                 allowPopupKeepScreenOn = OverlayUiPreferences.isPopupKeepScreenOnAllowed(context),
                 keepDeviceAwakeDuringWorkflow = OverlayUiPreferences.isKeepDeviceAwakeDuringWorkflowEnabled(context),
@@ -96,11 +97,11 @@ class SettingsViewModel : ViewModel() {
                     ActionStepExecutionSettings.DEFAULT_RETRY_INTERVAL_MS
                 ),
                 allowShowOnLockScreen = OverlayUiPreferences.isShowOnLockScreenAllowed(context),
-                defaultShellMode = AppSettings.from(context).shellMode().preferenceValue,
+                defaultShellMode = appSettings.shellMode().preferenceValue,
                 loggingEnabled = DebugLogger.isLoggingEnabled(),
                 telemetryEnabled = TelemetryManager.isEnabled(context),
                 isShizukuActive = ShellManager.isShizukuActive(context),
-                accessibilityDisguiseEnabled = prefs.getBoolean(KEY_ACCESSIBILITY_DISGUISE, false),
+                accessibilityDisguiseEnabled = appSettings.accessibilityDisguiseEnabled(),
                 isRootAvailable = ShellManager.isRootAvailable()
             )
         }
@@ -162,13 +163,13 @@ class SettingsViewModel : ViewModel() {
         _uiState.update { it.copy(backgroundServiceNotificationEnabled = enabled) }
     }
 
-    fun setForceKeepAliveEnabled(context: Context, enabled: Boolean) = editPref(context) {
-        putBoolean(KEY_FORCE_KEEP_ALIVE_ENABLED, enabled)
+    fun setForceKeepAliveEnabled(context: Context, enabled: Boolean) {
+        AppSettings.from(context).setForceKeepAliveEnabled(enabled)
         _uiState.update { it.copy(forceKeepAliveEnabled = enabled) }
     }
 
-    fun setAutoEnableAccessibility(context: Context, enabled: Boolean) = editPref(context) {
-        putBoolean(KEY_AUTO_ENABLE_ACCESSIBILITY, enabled)
+    fun setAutoEnableAccessibility(context: Context, enabled: Boolean) {
+        AppSettings.from(context).setAutoEnableAccessibility(enabled)
         _uiState.update { it.copy(autoEnableAccessibility = enabled) }
     }
 
@@ -244,8 +245,8 @@ class SettingsViewModel : ViewModel() {
         _uiState.update { it.copy(telemetryEnabled = enabled) }
     }
 
-    fun setAccessibilityDisguiseEnabled(context: Context, enabled: Boolean) = editPref(context) {
-        putBoolean(KEY_ACCESSIBILITY_DISGUISE, enabled)
+    fun setAccessibilityDisguiseEnabled(context: Context, enabled: Boolean) {
+        AppSettings.from(context).setAccessibilityDisguiseEnabled(enabled)
         _uiState.update { it.copy(accessibilityDisguiseEnabled = enabled) }
     }
 
@@ -253,22 +254,17 @@ class SettingsViewModel : ViewModel() {
         context: Context,
         crossinline block: android.content.SharedPreferences.Editor.() -> Unit
     ) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+        context.getSharedPreferences(AppSettings.PREFS_NAME, Context.MODE_PRIVATE).edit {
             block()
         }
     }
 
     companion object {
-        const val PREFS_NAME = "vFlowPrefs"
-        const val KEY_ACCESSIBILITY_DISGUISE = "accessibilityDisguiseEnabled"
-
         private const val KEY_AUTO_CHECK_UPDATES_ENABLED = "autoCheckUpdatesEnabled"
         private const val KEY_DYNAMIC_COLOR_ENABLED = "dynamicColorEnabled"
         private const val KEY_PROGRESS_NOTIFICATION_ENABLED = "progressNotificationEnabled"
         private const val KEY_BACKGROUND_SERVICE_NOTIFICATION_ENABLED =
             "backgroundServiceNotificationEnabled"
-        private const val KEY_FORCE_KEEP_ALIVE_ENABLED = "forceKeepAliveEnabled"
-        private const val KEY_AUTO_ENABLE_ACCESSIBILITY = "autoEnableAccessibility"
         private const val KEY_ENABLE_TYPE_FILTER = "enableTypeFilter"
         private const val KEY_HIDE_FROM_RECENTS = "hideFromRecents"
         private const val KEY_DEFAULT_ERROR_POLICY = "defaultErrorPolicy"

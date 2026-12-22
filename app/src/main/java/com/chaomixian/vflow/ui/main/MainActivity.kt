@@ -248,9 +248,9 @@ class MainActivity : BaseActivity() {
      * 检查并应用 Shizuku 相关的启动设置
      */
     private fun checkAndApplyStartupSettings() {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val autoEnableAccessibility = prefs.getBoolean("autoEnableAccessibility", false)
-        val forceKeepAlive = prefs.getBoolean("forceKeepAliveEnabled", false)
+        val appSettings = AppSettings.from(this)
+        val autoEnableAccessibility = appSettings.autoEnableAccessibility()
+        val forceKeepAlive = appSettings.forceKeepAliveEnabled()
 
         if (autoEnableAccessibility || forceKeepAlive) {
             lifecycleScope.launch {
@@ -270,9 +270,9 @@ class MainActivity : BaseActivity() {
      * 检查并自动启动 vFlow Core
      */
     private fun checkCoreAutoStart() {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val autoStartEnabled = prefs.getBoolean("core_auto_start_enabled", false)
-        val savedMode = AppSettings.from(this).coreLaunchModeOrNull()?.preferenceValue
+        val appSettings = AppSettings.from(this)
+        val autoStartEnabled = appSettings.coreAutoStartEnabled()
+        val savedMode = appSettings.coreLaunchModeOrNull()?.preferenceValue
 
         DebugLogger.d("MainActivity", "checkCoreAutoStart: autoStartEnabled=$autoStartEnabled, savedMode=$savedMode")
 
@@ -339,8 +339,7 @@ class MainActivity : BaseActivity() {
      * 检查并自动启动权限守护服务
      */
     private fun checkPermissionGuardianAutoStart() {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val guardianEnabled = prefs.getBoolean("accessibilityGuardEnabled", false)
+        val guardianEnabled = AppSettings.from(this).accessibilityGuardEnabled()
 
         DebugLogger.d("MainActivity", "checkPermissionGuardianAutoStart: guardianEnabled=$guardianEnabled")
 
