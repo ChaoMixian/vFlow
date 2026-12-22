@@ -5,6 +5,7 @@ import com.chaomixian.vflow.api.model.*
 import com.chaomixian.vflow.core.execution.ExecutionState
 import com.chaomixian.vflow.core.execution.ExecutionStateBus
 import com.chaomixian.vflow.core.execution.WorkflowExecutor
+import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.workflow.WorkflowManager
 import com.chaomixian.vflow.core.workflow.model.ActionStep
 import com.chaomixian.vflow.core.workflow.model.Workflow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -72,7 +74,10 @@ class ExecutionManager(
     stateFlow: SharedFlow<ExecutionState> = ExecutionStateBus.stateFlow,
     scope: CoroutineScope? = null,
     private val ownsScope: Boolean = scope == null,
-    private val stopTimeoutMillis: Long = 5_000L
+    private val stopTimeoutMillis: Long = 5_000L,
+    private val logFileResolver: (String) -> File? = {
+        LogManager.executionLogFiles(workflowManager.context).resolve(it)
+    }
 ) {
 
     private val executionScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -193,8 +198,9 @@ class ExecutionManager(
     /**
      * 获取执行日志。
      *
-     * 阶段 A 尚未接入实例日志文件，按契约返回空列表且 `total=0`；
-     * 阶段 B 将以实例日志引用替换此实现。
+     * 日志来自终态 [ExecutionState] 携带的实例日志引用。读取复用
+     * [LogManager.readLogTail] 的尾部上限，按行投影为 API [LogEntry]；
+     * 引用缺失、不可解析或不可读时返回空列表与 `total=0`。
      */
     fun getExecutionLogs(
         executionId: String,
@@ -203,9 +209,18 @@ class ExecutionManager(
         limit: Int = 100,
         offset: Int = 0
     ): ExecutionLogsResponse {
-        return ExecutionLogsResponse(
-            logs = emptyList(),
-            total = 0,
+        val projection = executions[executionId]
+        val reference = projection?.logFile
+        val text = reference
+            ?.let { runCatching { logFileResolver(it) }.getOrNull() }
+            ?.let(LogManager::readLogTail)
+            .orEmpty()
+
+        return ExecutionLogProjection.project(
+            text = text,
+            startedAt = projection?.record?.startedAt ?: System.currentTimeMillis(),
+            level = level,
+            stepIndex = stepIndex,
             limit = limit,
             offset = offset
         )
@@ -340,7 +355,9 @@ class ExecutionManager(
                 completedAt = now,
                 duration = (now - record.startedAt).coerceAtLeast(0L),
                 error = when (state) {
-                    is ExecutionState.Failure -> "Workflow failed at step ${state.stepIndex + 1}"
+                    is ExecutionState.Failure -> state.errorMessage
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Workflow failed at step ${state.stepIndex + 1}"
                     else -> null
                 }
             ),
@@ -382,9 +399,9 @@ class ExecutionManager(
             startedAt = record.startedAt,
             completedAt = record.completedAt,
             duration = record.duration,
-            outputs = emptyMap(), // 阶段 B 接入实例输出
+            outputs = emptyMap(), // 阶段 B 不提供实例输出，不伪造
             error = error,
-            variables = emptyMap() // 阶段 B 接入实例变量
+            variables = emptyMap() // 阶段 B 不提供实例变量，不伪造
         )
     }
 

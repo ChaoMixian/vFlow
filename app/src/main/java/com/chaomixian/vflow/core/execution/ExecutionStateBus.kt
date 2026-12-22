@@ -36,7 +36,8 @@ sealed class ExecutionState {
         override val workflowId: String,
         override val executionInstanceId: String,
         val stepIndex: Int,
-        val logFile: String?
+        val logFile: String?,
+        val errorMessage: String? = null
     ) : ExecutionState()
 }
 

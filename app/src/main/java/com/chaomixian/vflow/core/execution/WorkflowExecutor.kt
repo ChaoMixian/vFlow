@@ -61,7 +61,7 @@ object WorkflowExecutor {
 
     private sealed interface GraphResult {
         data class Finished(val value: Any? = null) : GraphResult
-        data class Failed(val stepIndex: Int) : GraphResult
+        data class Failed(val stepIndex: Int, val errorMessage: String?) : GraphResult
         data object Stopped : GraphResult
     }
 
@@ -320,7 +320,13 @@ object WorkflowExecutor {
 
                 when (result) {
                     is GraphResult.Failed -> {
-                        state = ExecutionState.Failure(workflow.id, executionInstanceId, result.stepIndex, logFile)
+                        state = ExecutionState.Failure(
+                            workflowId = workflow.id,
+                            executionInstanceId = executionInstanceId,
+                            stepIndex = result.stepIndex,
+                            logFile = logFile,
+                            errorMessage = result.errorMessage
+                        )
                     }
                     is GraphResult.Finished, GraphResult.Stopped -> {
                         if (result is GraphResult.Finished) ensureActive()
@@ -394,7 +400,13 @@ object WorkflowExecutor {
         if (result is GraphResult.Failed) {
             // 子工作流沿用原有失败事件和返回值，注册和收尾由根实例负责。
             ExecutionStateBus.postState(
-                ExecutionState.Failure(workflow.id, workflow.id, result.stepIndex, currentExecution.get()?.log?.reference)
+                ExecutionState.Failure(
+                    workflowId = workflow.id,
+                    executionInstanceId = workflow.id,
+                    stepIndex = result.stepIndex,
+                    logFile = currentExecution.get()?.log?.reference,
+                    errorMessage = result.errorMessage
+                )
             )
         }
 
@@ -698,7 +710,7 @@ object WorkflowExecutor {
                             DebugLogger.e("WorkflowExecutor", "显示错误弹窗失败", e)
                         }
 
-                        return GraphResult.Failed(pc)
+                        return GraphResult.Failed(pc, result.errorMessage)
                     }
                 }
                 is ExecutionResult.Signal -> {

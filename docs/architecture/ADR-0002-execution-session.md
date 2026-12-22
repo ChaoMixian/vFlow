@@ -151,6 +151,17 @@ HTTP 路由已经覆盖本 ADR 涉及的全部端点：
 - 验证：`:app:testDebugUnitTest` 788 项、0 失败；新增 `ExecutionManagerTest` 9 项；`:app:assembleDebug` 通过；模拟器验证 `running→completed`、`stop` 后 `cancelled` 与执行日志 `EXECUTION_CANCELLED`，crash buffer 为空。
 - 遗留：阶段 B 接入实例日志与 `ExecutionDetail.error/outputs/variables`；阶段 C 删除 `async=false` 等待语义、残留影子字段与兼容垫片，并增加静态门禁。
 
+### 阶段 B（2026-12-22，[#199](https://github.com/Chaomixian/vFlow/issues/199)）
+
+- **日志来源**：`ExecutionManager` 保存终态 `ExecutionState` 的 `logFile` 引用；`/executions/{id}/logs` 通过 `ExecutionLogFiles.resolve` 定位文件，再用 `LogManager.readLogTail` 读取有界尾部（现有上限 256 KiB），不会把大日志整文件读入内存。投影每次最多解析 5000 行，`limit` 上限 1000，`offset` 非负。
+- **行投影**：执行器当前每行格式为 `[HH:mm:ss.SSS] D/Tag: message`，时间仅有时分秒，因此以执行 `startedAt` 所在日期为锚点补齐；`V/D/I→info`、`W→warning`、`E/F→error`。堆栈、分隔行等无法判定级别的行仍返回（级别投影为 `info`），但内部保留“未知”，`level` 过滤不会丢弃它们；`stepIndex`/`moduleId` 在非结构化日志中保持 `null`，`stepIndex` 过滤对无法判定的行不过滤。缺失、非法或不可读引用返回空列表与 `total=0`，不伪造日志。`total` 是可用尾部窗口内过滤后的条目数；窗口被截断时不会声称代表磁盘全量行数。
+- **错误字段**：`ExecutionState.Failure` 新增 `errorMessage: String? = null`（追加在末尾，兼容既有构造）；`WorkflowExecutor` 的模块失败路径把 `ExecutionResult.Failure.errorMessage` 原样带入终态，`ExecutionManager` 映射到既有 `ExecutionDetail.error`，`ErrorResponse` 的 JSON 结构不变，`stepIndex` 保留。同步/异步路径共用同一终态。
+- **`currentStep`**：由 `currentStepIndex` 与工作流步骤填充 `id`/`moduleId`/`name`；索引越界（含 `-1`）时为 `null`。该逻辑阶段 A 已有基础，阶段 B 补齐越界测试与投影说明。
+- **`outputs`/`variables`**：实例句柄与 `ExecutionState` 没有提供可靠输出/变量来源，阶段 B 继续返回空对象，不伪造；补齐来源需要另行扩展执行器契约，留待后续批次。
+- **边界**：不新增端点、不改现有 JSON 字段名；`async=false` 的兼容等待行为保持不变，阶段 C 才废弃。`/logs` 只读取终态记录持有的引用，运行中日志的实时快照不在本阶段范围。
+- **已知缺口**：模块失败时 `WorkflowExecutor` 仍会打开现有错误浮窗并等待用户关闭后才发布终态，因此纯后台 API 调用在浮窗关闭前会短暂保持 `running`；该行为属于既有 UI 交互路径，阶段 B 未改动，需另行评估是否改为非阻塞提示。
+- **验证**：`:app:testDebugUnitTest` 804 项、0 失败；新增 5 项日志/错误/越界测试；`:app:assembleDebug` 通过；vflow36 成功路径 `/logs` 8 行、失败路径 `failed` + 真实错误 + `/logs` 6 行，crash buffer 无 FATAL。
+
 ## References
 
 - `app/src/main/java/com/chaomixian/vflow/api/server/ExecutionManager.kt`
