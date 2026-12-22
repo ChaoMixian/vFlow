@@ -326,7 +326,10 @@ class WorkflowExecutorTest {
             override suspend fun execute(context: ExecutionContext, onProgress: suspend (ProgressUpdate) -> Unit) =
                 run(onProgress)
         }
-        ModuleRegistry.register(module)
+        assertEquals(
+            ModuleRegistry.RegistrationOutcome.REGISTERED,
+            ModuleRegistry.register(module)
+        )
         return ActionStep(module.id, emptyMap())
     }
 }

@@ -19,7 +19,10 @@ class WorkflowEnumMigrationTest {
 
     @Test
     fun `scan migrates legacy enum values in workflow triggers`() {
-        ModuleRegistry.register(ReceiveShareTriggerModule())
+        assertEquals(
+            ModuleRegistry.RegistrationOutcome.REGISTERED,
+            ModuleRegistry.register(ReceiveShareTriggerModule())
+        )
 
         val workflow = Workflow(
             id = "legacy-share",
@@ -44,7 +47,10 @@ class WorkflowEnumMigrationTest {
 
     @Test
     fun `batch scan returns only affected workflows`() {
-        ModuleRegistry.register(ReceiveShareTriggerModule())
+        assertEquals(
+            ModuleRegistry.RegistrationOutcome.REGISTERED,
+            ModuleRegistry.register(ReceiveShareTriggerModule())
+        )
 
         val legacyWorkflow = Workflow(
             id = "legacy-share",

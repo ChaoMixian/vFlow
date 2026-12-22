@@ -2,7 +2,6 @@
 package com.chaomixian.vflow.core.module
 
 import android.content.Context
-import android.content.ContentValues.TAG
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.core.workflow.module.data.*
 import com.chaomixian.vflow.core.workflow.module.file.*
@@ -21,17 +20,25 @@ import com.chaomixian.vflow.core.workflow.module.ui.components.*
 import com.chaomixian.vflow.core.workflow.module.core.*
 
 object ModuleRegistry {
+    private const val TAG = "ModuleRegistry"
+
     private val modules = mutableMapOf<String, ActionModule>()
     private var isCoreInitialized = false // 这里的Core是指内建额度模块
     private var isInitializing = false
 
-    fun register(module: ActionModule, context: Context? = null) {
+    enum class RegistrationOutcome { REGISTERED, DUPLICATE }
+
+    fun register(module: ActionModule, context: Context? = null): RegistrationOutcome {
         if (isDuplicate(module.id)) {
             if (isInitializing) {
                 throw IllegalStateException("Duplicate built-in module ID: ${module.id}")
             }
-            // 外部模块冲突策略待 #171 决策
-            DebugLogger.w(TAG,"警告: 模块ID '${module.id}' 被重复注册。")
+            val existing = modules.getValue(module.id)
+            DebugLogger.w(
+                TAG,
+                "拒绝重复注册模块 ID '${module.id}'：已有来源 ${moduleSource(existing)}，新来源 ${moduleSource(module)}"
+            )
+            return RegistrationOutcome.DUPLICATE
         }
         modules[module.id] = module
 
@@ -39,6 +46,20 @@ object ModuleRegistry {
         if (context != null && module is BaseModule) {
             module.initContext(context)
         }
+        return RegistrationOutcome.REGISTERED
+    }
+
+    fun moduleSource(module: ActionModule): String =
+        module::class.qualifiedName ?: module::class.java.name
+
+    /**
+     * 仅当当前注册的实例与 [module] 相同时移除，供外部模块强制重载时释放旧实例。
+     * 不会移除同 ID 的其他来源模块。
+     */
+    fun unregisterIfSame(id: String, module: ActionModule): Boolean {
+        if (modules[id] !== module) return false
+        modules.remove(id)
+        return true
     }
 
     fun getModule(id: String): ActionModule? = modules[id]
