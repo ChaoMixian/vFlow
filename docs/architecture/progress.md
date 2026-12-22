@@ -16,6 +16,7 @@
 | 4b. ExecutionLogger 进程级幂等与顺序消费 | [#179](https://github.com/Chaomixian/vFlow/issues/179) | [#180](https://github.com/Chaomixian/vFlow/pull/180) | [`a17d6770`](https://github.com/Chaomixian/vFlow/commit/a17d67701c1f7f10328807091db349e35ff77e16) | CI 通过；`./gradlew :app:testDebugUnitTest` 761 项、0 失败（仓库外副本）；新增 4 项测试覆盖重复初始化、stop/重启、顺序消费与不去重；vflow36 连续执行 Hello vFlow 两次，日志恰好 2 条且无重复，无 FATAL；`git diff --check` 干净 | 已合并 |
 | 4c. 共享 ShellProcessRunner | [#181](https://github.com/Chaomixian/vFlow/issues/181) | [#182](https://github.com/Chaomixian/vFlow/pull/182) | [`976d053b`](https://github.com/Chaomixian/vFlow/commit/976d053b6230e7cdcf56c8b7eccd873a45e6f41d) | CI 通过；`./gradlew :shell:test` 11 项、0 失败；`./gradlew :app:testDebugUnitTest` 755 项、0 失败；跨模块合计 766 项；`:app:assembleDebug` 通过；`vFlowCore.dex` 含 `com/chaomixian/vflow/shell/ShellProcessRunner`；vflow36 启动正常、Local Modules 190、Hello vFlow 执行成功且日志 +1，无 FATAL；`git diff --check` 干净 | 已合并 |
 | 4d. 外观/Overlay 偏好迁出 UI 层 | [#183](https://github.com/Chaomixian/vFlow/issues/183) | [#184](https://github.com/Chaomixian/vFlow/pull/184) | [`f1cbcb21`](https://github.com/Chaomixian/vFlow/commit/f1cbcb2109e5552b8643ffd9ca47e6a5ab837af4) | CI 通过；`./gradlew :app:testDebugUnitTest` 762 项、0 失败（仓库外副本）；新增 7 项测试（UI 归属门禁 2、`clampAppScale` 边界 3、Overlay 默认值/写入读取 2）；`:app:assembleDebug` 通过；vflow36 设置页 Appearance/Scale 与锁屏选项正常，Hello vFlow 执行成功（日志 +1），无 FATAL；`git diff --check` 干净 | 已合并 |
+| 4e. Folder/Tile 列表存储统一 | [#186](https://github.com/Chaomixian/vFlow/issues/186) | - | - | 新增 `JsonPrefsListStore` 与 17 项测试；仓库外副本 `:app:testDebugUnitTest` 779 项、0 失败；`:app:assembleDebug` 通过；vflow36 新建文件夹并放入工作流后冷启动仍在，磁贴索引 1 映射重启后仍在，crash buffer 无 FATAL；`git diff --check` 干净 | 进行中 |
 | 5. CoreManager 生命周期收敛 | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 6. App-Core Protocol | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
 | 7. ExecutionSession | 待建，跟踪 [#171](https://github.com/Chaomixian/vFlow/issues/171) | - | - | 待定 | planned |
@@ -31,12 +32,14 @@
 - 批次 4b（#179/PR [#180](https://github.com/Chaomixian/vFlow/pull/180)）：761 项单测、0 失败；新增 4 项测试覆盖重复初始化、stop/重启、顺序消费与不去重；CI 通过；vflow36 连续执行 Hello vFlow 两次，`vFlowLogPrefs` 恰好 2 条 `Execution completed`，无重复，无 FATAL。
 - 批次 4c（#181/PR [#182](https://github.com/Chaomixian/vFlow/pull/182)）：`:shell:test` 11 项、0 失败；`:app:testDebugUnitTest` 755 项、0 失败；跨模块合计 766 项；`:app:assembleDebug` 通过；`vFlowCore.dex` 含 `com/chaomixian/vflow/shell/ShellProcessRunner`；CI 通过；vflow36 启动正常、Local Modules 190、Hello vFlow 执行成功且日志 +1，无 FATAL。
 - 批次 4d（#183/PR [#184](https://github.com/Chaomixian/vFlow/pull/184)）：762 项单测、0 失败；新增 7 项测试（UI 归属门禁 2、`clampAppScale` 边界 3、Overlay 默认值/写入读取 2）；`:app:assembleDebug` 通过；CI 通过；vflow36 设置页 Appearance/Scale 与锁屏选项正常，Hello vFlow 执行成功（日志 +1），无 FATAL。
+- 批次 4e（#186）：779 项单测、0 失败（仓库外副本，基线 762 + 新增 17）；新增 `JsonPrefsListStoreTest` 6 项、`FolderManagerTest` 5 项、`TileManagerTest` 5 项、静态门禁 1 项；`:app:assembleDebug` 通过；vflow36 新建 `SmokeFolder186` 并移入 `Hello vFlow (副本)` 后 `force-stop` 冷启动，文件夹仍显示 1 个工作流；磁贴索引 1 映射重启后仍显示 `Hello vFlow (副本)`；`adb logcat -b crash -d` 为空；`git diff --check` 干净。
 - 设备冒烟记录（2026-12-22，vflow36 AVD：emulator-5554，API 36，x86_64）：
   - 批次 1：安装由 PR #172 head `021518aa` 构建的 debug APK；完成 onboarding 后 Home 显示 Total Workflows = 1（Hello vFlow）；Workflows 页对 Hello vFlow 执行 Duplicate，列表出现 Hello vFlow (副本)，计数 2；`adb shell am force-stop` 后 monkey 冷启动，两条工作流均持久化；logcat crash buffer 无 FATAL / AndroidRuntime 崩溃。
   - 批次 4a：冷启动后 Local Modules 显示 Built-in Modules (190)，无 FATAL。
   - 批次 4b：连续执行 Hello vFlow 两次，`vFlowLogPrefs` 恰好 2 条 `Execution completed`，无重复，无 FATAL。
   - 批次 4c：启动正常、Local Modules 190、Hello vFlow 执行成功且日志 +1，无 FATAL。
   - 批次 4d：设置页 Appearance/Scale 与锁屏选项正常，Hello vFlow 执行成功（日志 +1），无 FATAL。
+  - 批次 4e：新建 `SmokeFolder186`，将 `Hello vFlow (副本)` 移入后 `am force-stop` 并冷启动，文件夹仍显示 1 个工作流；通过 “Add to Control Center” 绑定磁贴索引 1，再次冷启动后 Tile 2 仍显示 `Hello vFlow (副本)`；crash buffer 无 FATAL。
   - 说明：以上为 vflow36 模拟器证据，不是 OEM 真机；批次 1 的 PR #172 正文「未做设备实测」指合并前未记录，本记录为合并后补做。
 
 ## 状态定义
