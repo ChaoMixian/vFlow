@@ -132,14 +132,6 @@ class CoreManagementActivity : BaseActivity() {
      */
     private suspend fun startServer(): Boolean {
         return withContext(Dispatchers.IO) {
-            val savedMode = AppSettings.from(this@CoreManagementActivity).coreLaunchMode()
-            if (VFlowCoreBridge.isUnixSocketEnabled(this@CoreManagementActivity) &&
-                savedMode == CoreLaunchMode.SHIZUKU
-            ) {
-                DebugLogger.w("CoreManagementActivity", "UNIX 套接字启用时禁止通过 UI 使用 Shizuku 启动")
-                return@withContext false
-            }
-
             // 发送启动 Intent
             val intent = Intent(this@CoreManagementActivity, CoreManagementService::class.java).apply {
                 action = CoreManagementService.ACTION_START_CORE
@@ -171,11 +163,6 @@ class CoreManagementActivity : BaseActivity() {
     private suspend fun startServerWithMode(mode: ShellManager.ShellMode, forceRestart: Boolean = true): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                if (VFlowCoreBridge.isUnixSocketEnabled(this@CoreManagementActivity) && mode == ShellManager.ShellMode.SHIZUKU) {
-                    DebugLogger.w("CoreManagementActivity", "UNIX 套接字启用时禁止通过 UI 使用 Shizuku 启动")
-                    return@withContext false
-                }
-
                 // 发送启动 Intent 到 Service，并传递 ShellMode
                 val intent = Intent(this@CoreManagementActivity, CoreManagementService::class.java).apply {
                     action = if (forceRestart) {
@@ -352,9 +339,6 @@ private fun CoreManagementScreen(
         autoStartEnabled = appSettings.coreAutoStartEnabled()
         mutualKeepAliveEnabled = appSettings.mutualKeepAliveEnabled()
         unixSocketEnabled = VFlowCoreBridge.isUnixSocketEnabled(context)
-        if (unixSocketEnabled && selectedLaunchMode == ShellManager.ShellMode.SHIZUKU) {
-            selectedLaunchMode = null
-        }
 
         isServerRunning = onCheckStatus()
         refreshCoreVersionState(isServerRunning)
@@ -449,14 +433,10 @@ private fun CoreManagementScreen(
             // Shizuku 启动卡片
             LaunchMethodCard(
                 title = stringResource(R.string.title_shizuku_launch),
-                description = if (unixSocketEnabled) {
-                    stringResource(R.string.desc_shizuku_launch_unix_disabled)
-                } else {
-                    stringResource(R.string.desc_shizuku_launch)
-                },
+                description = stringResource(R.string.desc_shizuku_launch),
                 icon = Icons.Default.Terminal,
                 iconTint = MaterialTheme.colorScheme.tertiary,
-                isAvailable = ShellManager.isShizukuActive(context) && !unixSocketEnabled,
+                isAvailable = ShellManager.isShizukuActive(context),
                 isRunning = isChecking,
                 isSelected = selectedLaunchMode == ShellManager.ShellMode.SHIZUKU,
                 onClick = {
@@ -836,12 +816,7 @@ private fun CoreManagementScreen(
                             onCheckedChange = {
                                 unixSocketEnabled = it
                                 VFlowCoreBridge.setUnixSocketEnabled(context, it)
-                                if (it && selectedLaunchMode == ShellManager.ShellMode.SHIZUKU) {
-                                    selectedLaunchMode = null
-                                    showToast(context.getString(R.string.toast_core_unix_socket_shizuku_disabled))
-                                } else {
-                                    showToast(context.getString(R.string.toast_core_unix_socket_changed))
-                                }
+                                showToast(context.getString(R.string.toast_core_unix_socket_changed))
                             }
                         )
                     }

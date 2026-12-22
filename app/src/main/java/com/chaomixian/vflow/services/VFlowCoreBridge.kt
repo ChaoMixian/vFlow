@@ -3,13 +3,12 @@ package com.chaomixian.vflow.services
 
 import android.content.Context
 import android.content.Intent
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
 import com.chaomixian.vflow.core.logging.LogManager
 import com.chaomixian.vflow.core.logging.DebugLogger
 import com.chaomixian.vflow.data.settings.AppSettings
 import com.chaomixian.vflow.data.settings.ShellPreferenceMode
-import androidx.core.content.edit
+import com.chaomixian.vflow.services.core.CoreConnection
+import com.chaomixian.vflow.services.core.CoreTransportSelector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,9 +16,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.Closeable
-import java.io.InputStreamReader
-import java.io.PrintWriter
-import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -33,24 +29,15 @@ import kotlin.coroutines.coroutineContext
  */
 object VFlowCoreBridge {
     private const val TAG = "VFlowCoreBridge"
-    private const val PREFS_NAME = "vFlowPrefs"
-    private const val PREF_UNIX_SOCKET_ENABLED = "core_unix_socket_enabled"
-    private const val HOST = "127.0.0.1"
-    private const val PORT = 19999
     private const val CORE_VERSION_ASSET = "vFlowCore.version"
-    private const val UNIX_SOCKET_SUFFIX = "_vflow_core"
 
     // 用于在 ping() 中执行网络操作的 IO 线程池
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "VFlowCoreBridge-IO").apply { isDaemon = true }
     }
 
-    private var socket: Socket? = null
-    private var localSocket: LocalSocket? = null
-    private var writer: PrintWriter? = null
-    private var reader: BufferedReader? = null
+    private var connection: CoreConnection? = null
     private val isConnecting = AtomicBoolean(false)
-    private var activeTransport: ConnectionTransport? = null
 
     var isConnected = false
         private set
@@ -71,11 +58,6 @@ object VFlowCoreBridge {
         Thread(r, "VFlowCoreBridge-Heartbeat").apply { isDaemon = true }
     }
     private var heartbeatFuture: ScheduledFuture<*>? = null
-
-    private enum class ConnectionTransport {
-        TCP,
-        UNIX
-    }
 
     /**
      * 核心权限模式
@@ -140,22 +122,16 @@ object VFlowCoreBridge {
         }
 
     fun isUnixSocketEnabled(context: Context? = null): Boolean {
-        val appContext = resolveAppContext(context) ?: return false
-        return appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(PREF_UNIX_SOCKET_ENABLED, false)
+        return CoreTransportSelector.isUnixEnabled(resolveAppContext(context))
     }
 
     fun setUnixSocketEnabled(context: Context, enabled: Boolean) {
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
-            putBoolean(PREF_UNIX_SOCKET_ENABLED, enabled)
-        }
+        CoreTransportSelector.setUnixPreference(context.applicationContext, enabled)
         disconnect()
     }
 
     fun getUnixSocketName(context: Context? = null): String {
-        val packageName = resolveAppContext(context)?.packageName ?: "com.chaomixian.vflow"
-        val sanitizedPackage = packageName.replace('.', '_')
-        return "${sanitizedPackage}$UNIX_SOCKET_SUFFIX"
+        return CoreTransportSelector.unixSocketName(resolveAppContext(context))
     }
 
     val runningVersionInfo: CoreVersionInfo?
@@ -253,62 +229,18 @@ object VFlowCoreBridge {
     }
 
     /**
-     * 建立 Socket 连接
+     * 按 CoreTransportSelector 的顺序建立连接。
      */
     private fun establishConnection(): Boolean {
         close() // 清理旧连接
-        return if (isUnixSocketEnabled()) {
-            ConnectionTransport.UNIX
-        } else {
-            ConnectionTransport.TCP
-        }.let { establishConnection(it) }
-    }
-
-    private fun establishConnection(transport: ConnectionTransport): Boolean {
-        return try {
-            when (transport) {
-                ConnectionTransport.TCP -> {
-                    DebugLogger.d(TAG, "正在建立到 $HOST:$PORT 的 TCP 连接...")
-                    socket = Socket(HOST, PORT).apply {
-                        soTimeout = 0
-                        keepAlive = true
-                        tcpNoDelay = true
-                    }
-                    writer = PrintWriter(socket!!.getOutputStream(), true)
-                    reader = BufferedReader(InputStreamReader(socket!!.getInputStream()))
-                }
-                ConnectionTransport.UNIX -> {
-                    val socketName = getUnixSocketName()
-                    DebugLogger.d(TAG, "正在建立到 @$socketName 的 UNIX 套接字连接...")
-                    localSocket = LocalSocket(LocalSocket.SOCKET_STREAM).apply {
-                        connect(
-                            LocalSocketAddress(
-                                socketName,
-                                LocalSocketAddress.Namespace.ABSTRACT
-                            )
-                        )
-                        setSoTimeout(0)
-                    }
-                    writer = PrintWriter(localSocket!!.getOutputStream(), true)
-                    reader = BufferedReader(InputStreamReader(localSocket!!.getInputStream()))
-                }
-            }
-            activeTransport = transport
-            DebugLogger.i(TAG, "${transport.name} 连接建立成功")
-            true
-        } catch (e: Exception) {
-            DebugLogger.w(TAG, "${transport.name} 连接失败: ${e.javaClass.simpleName} - ${e.message}")
-            close()
-            false
-        }
+        val established = CoreTransportSelector.connect(resolveAppContext()) ?: return false
+        connection = established
+        DebugLogger.i(TAG, "${established.transport.name} 连接建立成功")
+        return true
     }
 
     private fun isConnectionClosed(): Boolean {
-        return when (activeTransport) {
-            ConnectionTransport.TCP -> socket == null || socket!!.isClosed
-            ConnectionTransport.UNIX -> localSocket == null
-            null -> true
-        }
+        return connection?.isClosed != false
     }
 
     /**
@@ -316,13 +248,8 @@ object VFlowCoreBridge {
      */
     private fun close() {
         stopHeartbeat() // 停止心跳
-        try { socket?.close() } catch (e: Exception) {}
-        try { localSocket?.close() } catch (e: Exception) {}
-        socket = null
-        localSocket = null
-        writer = null
-        reader = null
-        activeTransport = null
+        connection?.close()
+        connection = null
         isConnected = false
         clearVersionInfo()
     }
@@ -477,15 +404,16 @@ object VFlowCoreBridge {
 
             val jsonStr = json.toString()
             DebugLogger.d(TAG, "发送: $jsonStr")
-            writer?.println(jsonStr)
+            val activeConnection = connection
+            activeConnection?.writer?.println(jsonStr)
 
-            if (writer?.checkError() == true) {
+            if (activeConnection == null || activeConnection.writer.checkError()) {
                 DebugLogger.w(TAG, "写入数据时发生错误")
                 close()
                 return null
             }
 
-            val line = reader?.readLine()
+            val line = activeConnection.reader.readLine()
             DebugLogger.d(TAG, "接收: $line")
 
             if (line == null) {
@@ -658,39 +586,15 @@ object VFlowCoreBridge {
             .put("method", "subscribeClipboardStream")
 
         return@withContext try {
-            if (isUnixSocketEnabled()) {
-                val socketName = getUnixSocketName()
-                LocalSocket(LocalSocket.SOCKET_STREAM).use { streamSocket ->
-                    bindStreamCancellation(streamSocket)
-                    streamSocket.connect(
-                        LocalSocketAddress(
-                            socketName,
-                            LocalSocketAddress.Namespace.ABSTRACT
-                        )
-                    )
-                    streamSocket.setSoTimeout(0)
-                    val streamWriter = PrintWriter(streamSocket.outputStream, true)
-                    val streamReader = BufferedReader(InputStreamReader(streamSocket.inputStream))
-                    streamWriter.println(subscribeRequest.toString())
-                    if (streamWriter.checkError()) {
-                        return@withContext false
-                    }
-                    consumeClipboardStream(streamReader, onEvent)
+            val streamConnection = CoreTransportSelector.connect(resolveAppContext())
+                ?: return@withContext false
+            streamConnection.use { connection ->
+                bindStreamCancellation(connection)
+                connection.writer.println(subscribeRequest.toString())
+                if (connection.writer.checkError()) {
+                    return@withContext false
                 }
-            } else {
-                Socket(HOST, PORT).use { streamSocket ->
-                    bindStreamCancellation(streamSocket)
-                    streamSocket.soTimeout = 0
-                    streamSocket.keepAlive = true
-                    streamSocket.tcpNoDelay = true
-                    val streamWriter = PrintWriter(streamSocket.getOutputStream(), true)
-                    val streamReader = BufferedReader(InputStreamReader(streamSocket.getInputStream()))
-                    streamWriter.println(subscribeRequest.toString())
-                    if (streamWriter.checkError()) {
-                        return@withContext false
-                    }
-                    consumeClipboardStream(streamReader, onEvent)
-                }
+                consumeClipboardStream(connection.reader, onEvent)
             }
         } catch (e: Exception) {
             DebugLogger.w(TAG, "剪贴板事件流异常: ${e.javaClass.simpleName} - ${e.message}", e)
