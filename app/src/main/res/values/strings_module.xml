@@ -314,6 +314,15 @@
     <string name="error_vflow_system_brightness_invalid_level">亮度值必须是 0 到 255 之间的数字</string>
     <string name="error_vflow_system_brightness_invalid_level_detail">亮度值必须是 0 到 255 之间的数字。</string>
     <string name="error_vflow_system_brightness_set_failed">设置失败</string>
+
+    <!-- vflow.system.auto_brightness -->
+    <string name="module_vflow_system_auto_brightness_name">自动亮度</string>
+    <string name="module_vflow_system_auto_brightness_desc">开启、关闭或切换自动亮度</string>
+    <string name="param_vflow_system_auto_brightness_state">状态</string>
+    <string name="option_vflow_system_auto_brightness_toggle">切换</string>
+    <string name="option_vflow_system_auto_brightness_on">开启</string>
+    <string name="option_vflow_system_auto_brightness_off">关闭</string>
+    <string name="error_vflow_system_auto_brightness_write">无法更改自动亮度模式。</string>
     <string name="msg_vflow_system_brightness_setting">正在设置屏幕亮度为 %d...</string>
 
     <!-- vflow.system.screen_rotation -->

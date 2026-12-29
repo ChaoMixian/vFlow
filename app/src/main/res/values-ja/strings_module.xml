@@ -295,6 +295,15 @@
     <string name="error_vflow_system_brightness_invalid_level">明るさは 0 から 255 の数字である必要があります</string>
     <string name="error_vflow_system_brightness_invalid_level_detail">明るさは 0 から 255 の数字である必要があります。</string>
     <string name="error_vflow_system_brightness_set_failed">設定に失敗しました</string>
+
+    <!-- vflow.system.auto_brightness -->
+    <string name="module_vflow_system_auto_brightness_name">明るさの自動調整</string>
+    <string name="module_vflow_system_auto_brightness_desc">明るさの自動調整をオン、オフまたは切り替えます</string>
+    <string name="param_vflow_system_auto_brightness_state">状態</string>
+    <string name="option_vflow_system_auto_brightness_toggle">切り替え</string>
+    <string name="option_vflow_system_auto_brightness_on">オン</string>
+    <string name="option_vflow_system_auto_brightness_off">オフ</string>
+    <string name="error_vflow_system_auto_brightness_write">明るさの自動調整を変更できませんでした。</string>
     <string name="msg_vflow_system_brightness_setting">画面の明るさを %d に設定中...</string>
     <string name="module_vflow_system_screen_rotation_name">画面回転</string>
     <string name="module_vflow_system_screen_rotation_desc">自動回転を制御するか、画面の向きを固定します。</string>
