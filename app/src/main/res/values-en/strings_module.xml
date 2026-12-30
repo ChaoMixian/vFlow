@@ -314,6 +314,15 @@
     <string name="error_vflow_system_brightness_invalid_level">Brightness must be a number between 0 and 255</string>
     <string name="error_vflow_system_brightness_invalid_level_detail">Brightness value must be a number between 0 and 255.</string>
     <string name="error_vflow_system_brightness_set_failed">Setting failed</string>
+
+    <!-- vflow.system.auto_brightness -->
+    <string name="module_vflow_system_auto_brightness_name">Automatic Brightness</string>
+    <string name="module_vflow_system_auto_brightness_desc">Turn automatic brightness on or off, or toggle it</string>
+    <string name="param_vflow_system_auto_brightness_state">State</string>
+    <string name="option_vflow_system_auto_brightness_toggle">Toggle</string>
+    <string name="option_vflow_system_auto_brightness_on">On</string>
+    <string name="option_vflow_system_auto_brightness_off">Off</string>
+    <string name="error_vflow_system_auto_brightness_write">Could not change the automatic brightness mode.</string>
     <string name="msg_vflow_system_brightness_setting">Setting screen brightness to %d...</string>
 
     <!-- vflow.system.set_clipboard -->

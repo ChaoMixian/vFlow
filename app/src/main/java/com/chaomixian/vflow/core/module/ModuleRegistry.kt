@@ -231,6 +231,7 @@ object ModuleRegistry {
         register(WifiModule(), context)
         register(BluetoothModule(), context)
         register(BrightnessModule(), context)
+        register(AutoBrightnessModule(), context)
         register(ScreenRotationModule(), context)
         register(MobileDataModule(), context)
         register(GetScreenStateModule(), context)
