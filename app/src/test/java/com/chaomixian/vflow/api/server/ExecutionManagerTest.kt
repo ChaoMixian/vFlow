@@ -144,16 +144,14 @@ class ExecutionManagerTest {
             异常堆栈第一行
             """.trimIndent()
         )
-        val startedAt = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 22, 10, 14, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+        val startedAt = timestampOf(2026, Calendar.DECEMBER, 22, 10, 14, 0, 0)
         val handle = FakeHandle("workflow-199_logs")
         val manager = manager(
             handle = handle,
             stateFlow = MutableSharedFlow(extraBufferCapacity = 16),
             testScope = this,
-            logFileResolver = { files.resolve(it) }
+            logFileResolver = { files.resolve(it) },
+            clock = { startedAt }
         )
         manager.executeWorkflow(workflow.id)
         handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, reference))
@@ -188,6 +186,40 @@ class ExecutionManagerTest {
         assertEquals(2, page.limit)
         assertEquals(1, page.offset)
         assertEquals(listOf("参数较慢", "计算失败"), page.logs.map { it.message })
+    }
+
+    @Test
+    fun `terminal log file carries timestamps across midnight`() = runTest {
+        val logs = temp.newFolder("logs-midnight")
+        val files = ExecutionLogFiles(logs) { null }
+        val reference = "exec_236_midnight.log"
+        File(logs, reference).writeText(
+            """
+            [23:59:59.000] I/WorkflowExecutor: 零点前
+            [00:00:01.000] I/WorkflowExecutor: 跨天第一行
+            [00:00:02.500] I/WorkflowExecutor: 零点后
+            """.trimIndent()
+        )
+        val startedAt = timestampOf(2026, Calendar.DECEMBER, 22, 23, 59, 59, 0)
+        val handle = FakeHandle("workflow-236_midnight")
+        val manager = manager(
+            handle = handle,
+            stateFlow = MutableSharedFlow(extraBufferCapacity = 16),
+            testScope = this,
+            logFileResolver = { files.resolve(it) },
+            clock = { startedAt }
+        )
+        manager.executeWorkflow(workflow.id)
+        handle.finish(ExecutionState.Finished(workflow.id, handle.instanceId, reference))
+        advanceUntilIdle()
+
+        val all = manager.getExecutionLogs(handle.instanceId)
+
+        assertEquals(3, all.total)
+        assertEquals(
+            listOf(startedAt, startedAt + 2_000, startedAt + 3_500),
+            all.logs.map { it.timestamp }
+        )
     }
 
     @Test
@@ -450,7 +482,8 @@ class ExecutionManagerTest {
         testScope: TestScope,
         logFileResolver: (String) -> File? = {
             ExecutionLogFiles(temp.root) { null }.resolve(it)
-        }
+        },
+        clock: () -> Long = System::currentTimeMillis
     ): ExecutionManager {
         val managerScope = CoroutineScope(
             SupervisorJob() + UnconfinedTestDispatcher(testScope.testScheduler)
@@ -461,9 +494,23 @@ class ExecutionManagerTest {
             stateFlow = stateFlow,
             scope = managerScope,
             stopTimeoutMillis = 50,
-            logFileResolver = logFileResolver
+            logFileResolver = logFileResolver,
+            clock = clock
         )
     }
+
+    private fun timestampOf(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int,
+        millis: Int
+    ): Long = Calendar.getInstance().apply {
+        set(year, month, day, hour, minute, second)
+        set(Calendar.MILLISECOND, millis)
+    }.timeInMillis
 
     private fun step(id: String): ActionStep = ActionStep(
         moduleId = "vflow.action.delay",

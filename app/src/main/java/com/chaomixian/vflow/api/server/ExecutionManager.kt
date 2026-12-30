@@ -75,7 +75,8 @@ class ExecutionManager(
     private val stopTimeoutMillis: Long = 5_000L,
     private val logFileResolver: (String) -> File? = {
         LogManager.executionLogFiles(workflowManager.context).resolve(it)
-    }
+    },
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
 
     private val executionScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -128,7 +129,7 @@ class ExecutionManager(
 
         val handle = launcher.launch(workflow)
             ?: throw IllegalStateException("Workflow is already running")
-        val startedAt = System.currentTimeMillis()
+        val startedAt = clock()
         val projection = ExecutionProjection(
             handle = handle,
             record = ExecutionRecord(
